@@ -62,6 +62,7 @@ def parse_opt():
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--batch", type=int, default=32)
+    p.add_argument("--patience", type=int, default=30, help="full training: early stop after N epochs w/o val gain")
     p.add_argument("--workers", type=int, default=16, help="total dataloader workers, split across parallel runs")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="0")
@@ -222,13 +223,18 @@ def run_sho(opt, out: Path) -> dict:
         state["phase"] += 1
         ids = list(range(state["eval"], state["eval"] + len(positions)))
         state["eval"] += len(positions)
-        jobs, keys = [], []
+        jobs, keys, resumed = [], [], set()
         for eval_id, position in zip(ids, positions):
             key = tuple(np.round(position, 12))
             keys.append(key)
             if key in done or key in keys[:-1]:
                 continue
             params = dict(zip(names, map(float, position)))
+            previous = finished_candidate(out, f"candidate-{eval_id:04d}", params)
+            if previous is not None:  # resumed run: SHO is seeded, so a rerun proposes the same positions
+                done[key] = previous
+                resumed.add(key)
+                continue
             kwargs = {
                 "data": opt.data, "epochs": opt.proxy_epochs, "imgsz": opt.proxy_imgsz, "batch": opt.proxy_batch,
                 "workers": workers_each, "device": opt.device, "seed": opt.seed, "deterministic": True,
@@ -240,7 +246,7 @@ def run_sho(opt, out: Path) -> dict:
         with ThreadPoolExecutor(max_workers=opt.parallel) as pool:
             for (key, *_), run in zip(jobs, pool.map(lambda j: launch(j[1], opt.model, j[2], out), jobs)):
                 done[key] = run
-        new = {j[0] for j in jobs}
+        new = {j[0] for j in jobs} | resumed  # positions actually trained (now or before a restart)
         fitness = []
         with cand_csv.open("a", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
@@ -255,7 +261,7 @@ def run_sho(opt, out: Path) -> dict:
                             *map(float, position)])  # fmt: skip
         best = 1 - min(fitness)
         print(f"[SHO] t={iteration} {phase:9s} evals {ids[0]}-{ids[-1]}: best mAP50-95={best:.4f} "
-              f"({time.time() - t0:.0f}s, {len(jobs)} trained + {len(ids) - len(jobs)} reused, x{opt.parallel} parallel)", flush=True)  # fmt: skip
+              f"({time.time() - t0:.0f}s, {len(jobs)} trained, {len(ids) - len(jobs)} reused/resumed, x{opt.parallel} parallel)", flush=True)  # fmt: skip
         return np.asarray(fitness)
 
     def on_iteration(t, population, fitness):
@@ -281,6 +287,24 @@ def run_sho(opt, out: Path) -> dict:
     return result
 
 
+def finished_candidate(out: Path, name: str, params: dict) -> dict | None:
+    """Result of a candidate already trained by an earlier (interrupted) run with the same hyperparameters."""
+    result, args = out / "logs" / f"{name}.result.json", out / "sho_candidates" / name / "args.yaml"
+    if not (result.exists() and args.exists()):
+        return None
+    trained = yaml.safe_load(args.read_text(encoding="utf-8"))
+    if any(not np.isclose(float(trained.get(k, np.nan)), v, rtol=0, atol=1e-9) for k, v in params.items()):
+        return None
+    started = datetime.fromtimestamp(args.stat().st_mtime, timezone.utc)
+    return {
+        "name": name,
+        "started": started.isoformat(timespec="seconds"),
+        "seconds": round(result.stat().st_mtime - args.stat().st_mtime, 1),
+        "exit_code": 0,
+        "metrics": json.loads(result.read_text(encoding="utf-8")),
+    }
+
+
 def train_full(opt, out: Path, hyps: dict[str, dict]) -> dict[str, dict]:
     """Train each configuration for the full budget; runs not yet finished train concurrently."""
     timings, todo = {}, []
@@ -295,7 +319,7 @@ def train_full(opt, out: Path, hyps: dict[str, dict]) -> dict[str, dict]:
         jobs = [
             (name, {"data": opt.data, "epochs": opt.epochs, "imgsz": opt.imgsz, "batch": opt.batch, "workers": each,
                     "device": opt.device, "seed": opt.seed, "deterministic": True, "cache": False,
-                    "project": str(out / "train"), "name": name, "exist_ok": True, **hyp}, hyp)
+                    "patience": opt.patience, "project": str(out / "train"), "name": name, "exist_ok": True, **hyp}, hyp)
             for name, hyp in todo
         ]  # fmt: skip
         print(f"[FULL] training {[j[0] for j in jobs]} concurrently", flush=True)
