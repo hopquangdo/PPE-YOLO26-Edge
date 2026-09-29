@@ -2,7 +2,7 @@
 # Layout (same locally and on the training server):
 #   dataset/{train,valid,test}/{images,labels}
 # `path` is relative to the repo root, so this works wherever the repo is checked out.
-# NOTE: class names are placeholders (class0..class8); rename to the real PPE classes before reporting.
+# Class names assigned by visual inspection of the labelled boxes (the Roboflow export had no names).
 
 path: dataset
 train: train/images
@@ -10,12 +10,12 @@ val: valid/images
 test: test/images
 
 names:
-  0: class0
-  1: class1
-  2: class2
-  3: class3
-  4: class4
-  5: class5
-  6: class6
-  7: class7
-  8: class8
+  0: safety_boots
+  1: gloves
+  2: helmet
+  3: no_safety_boots
+  4: no_gloves
+  5: no_helmet
+  6: no_vest
+  7: person
+  8: vest
