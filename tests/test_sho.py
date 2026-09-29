@@ -38,6 +38,15 @@ def test_sho_reports_every_iteration():
     assert all(a[2] >= b[2] for a, b in zip(history, history[1:]))  # best fitness never worsens
 
 
+def test_batch_objective_matches_sequential():
+    f = lambda value: float(np.sum(value**2))
+    seq = sho(6, 4, -5, 5, 3, f, seed=3)
+    bat = sho(6, 4, -5, 5, 3, None, seed=3, fobj_batch=lambda pop: [f(p) for p in pop])
+    assert seq[0] == bat[0]
+    np.testing.assert_array_equal(seq[1], bat[1])
+    np.testing.assert_array_equal(seq[2], bat[2])
+
+
 class _BoxMetrics:
     map = 0.75
 

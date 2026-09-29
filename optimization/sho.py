@@ -46,11 +46,15 @@ def sho(
     fobj: Callable[[np.ndarray], float],
     seed: int | None = None,
     on_iteration: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
+    fobj_batch: Callable[[np.ndarray], np.ndarray] | None = None,
 ) -> tuple[float, np.ndarray, np.ndarray]:
     """Minimize ``fobj`` with the sea-horse optimization algorithm.
 
     ``on_iteration(t, population, fitness)`` is called after initialization (t=0) and after each selection step,
     with the population sorted best-first, so callers can record the search history.
+
+    ``fobj_batch(positions) -> fitnesses`` evaluates a whole population at once (e.g. in parallel). Candidates of a
+    phase are independent, so this gives the same result as calling ``fobj`` one by one; ``fobj`` is then unused.
 
     Returns:
         Best objective value, best position, and the best value per iteration.
@@ -59,8 +63,14 @@ def sho(
         raise ValueError("max_iter must be positive and pop must be even")
     lower, upper = _bounds(lb, ub, dim)
     rng = np.random.default_rng(seed)
+
+    def evaluate(positions: np.ndarray) -> np.ndarray:
+        if fobj_batch is not None:
+            return np.asarray(fobj_batch(positions), dtype=float).reshape(len(positions))
+        return np.asarray([float(fobj(candidate)) for candidate in positions])
+
     population = initialization(pop, dim, lower, upper, rng)
-    fitness = np.asarray([float(fobj(candidate)) for candidate in population])
+    fitness = evaluate(population)
     if not np.all(np.isfinite(fitness)):
         raise ValueError("fobj must return finite values")
 
@@ -111,7 +121,7 @@ def sho(
                         moved[index, coordinate] - rng.random() * elite[index, coordinate]
                     ) + alpha * moved[index, coordinate]
         hunted = np.clip(hunted, lower, upper)
-        hunted_fitness = np.asarray([float(fobj(candidate)) for candidate in hunted])
+        hunted_fitness = evaluate(hunted)
 
         order = np.argsort(hunted_fitness)
         fathers = hunted[order[: pop // 2]]
@@ -121,7 +131,7 @@ def sho(
             mixing = rng.random()
             children[index] = mixing * fathers[index] + (1 - mixing) * mothers[index]
         children = np.clip(children, lower, upper)
-        children_fitness = np.asarray([float(fobj(candidate)) for candidate in children])
+        children_fitness = evaluate(children)
 
         candidates = np.concatenate((hunted, children))
         candidate_fitness = np.concatenate((hunted_fitness, children_fitness))

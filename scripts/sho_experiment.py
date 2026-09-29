@@ -1,16 +1,18 @@
 """SHO hyperparameter search + baseline comparison for one YOLO model, with full experiment logging.
 
 Stages (each skipped if its output already exists, so a crashed run can be resumed):
-  1. env/config/dataset snapshot         -> env.json, config.json, dataset.json
-  2. SHO search on short proxy trainings -> sho_candidates.csv, sho_history.jsonl, best_hyperparameters.yaml
-  3. full training with SHO hyperparams  -> train/sho/
-  4. full training with default hparams  -> train/baseline/
-  5. evaluation of both on val and test  -> summary.csv, summary.json, per_class.csv
-GPU utilization is sampled every 10 s into gpu_usage.csv for the whole run.
+  1. env/config/dataset snapshot          -> env.json, config.json, dataset.json
+  2. SHO search on short proxy trainings  -> sho_candidates.csv, sho_history.jsonl, best_hyperparameters.yaml
+  3. full training, SHO vs default hparams -> train/{sho,baseline}/   (the two runs train concurrently)
+  4. evaluation of both on val and test   -> summary.csv, summary.json, per_class.csv
+GPU utilization is sampled every 10 s into gpu_usage.csv; every training run logs to logs/<run>.log.
+
+To keep the GPU busy, the candidates of each SHO phase (independent of each other) train in parallel as separate
+processes (``--parallel``); the optimizer's random stream and results are identical to sequential evaluation.
 
 Example:
     python scripts/sho_experiment.py --model weights/yolo26n.pt --data dataset/ppe-custom.yaml \
-        --pop 10 --gmax 5 --out runs/report-sho-baseline
+        --pop 10 --gmax 5 --parallel 5 --out runs/exp01
 """
 
 from __future__ import annotations
@@ -21,7 +23,9 @@ import json
 import platform
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,6 +41,12 @@ from scripts.sho_search import SEARCH_SPACE
 from ultralytics import YOLO
 
 GPU_FIELDS = "timestamp,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu,power.draw"
+METRIC_KEYS = {
+    "mAP50-95": "metrics/mAP50-95(B)",
+    "mAP50": "metrics/mAP50(B)",
+    "precision": "metrics/precision(B)",
+    "recall": "metrics/recall(B)",
+}
 
 
 def parse_opt():
@@ -47,10 +57,12 @@ def parse_opt():
     p.add_argument("--gmax", type=int, default=5)
     p.add_argument("--proxy-epochs", type=int, default=3)
     p.add_argument("--proxy-imgsz", type=int, default=320)
+    p.add_argument("--proxy-batch", type=int, default=64)
+    p.add_argument("--parallel", type=int, default=5, help="SHO candidates trained concurrently on the GPU")
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--batch", type=int, default=32)
-    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--workers", type=int, default=16, help="total dataloader workers, split across parallel runs")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="0")
     p.add_argument("--out", required=True)
@@ -72,10 +84,69 @@ def write_json(path: Path, data) -> None:
     path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Training runs execute in child processes so several can share the GPU.
+
+
+def worker(job_json: str) -> None:
+    """Child-process entry: train one run and write its final metrics to ``job['result']``."""
+    job = json.loads(job_json)
+    model = YOLO(job["model"])
+    model.train(**job["train"])
+    metrics = getattr(model.trainer, "metrics", None) or {}
+    Path(job["result"]).write_text(json.dumps({k: float(v) for k, v in metrics.items()}), encoding="utf-8")
+
+
+def launch(name: str, model: str, train_kwargs: dict, out: Path) -> dict:
+    """Run one training in a child process (log -> logs/<name>.log) and return its metrics and duration."""
+    result = out / "logs" / f"{name}.result.json"
+    result.unlink(missing_ok=True)
+    job = {"model": model, "train": train_kwargs, "result": str(result)}
+    t0, started = time.time(), now()
+    with (out / "logs" / f"{name}.log").open("w", encoding="utf-8") as log:
+        code = subprocess.run(
+            [sys.executable, __file__, "--worker", json.dumps(job)],
+            cwd=ROOT,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            check=False,
+        ).returncode
+    metrics = json.loads(result.read_text(encoding="utf-8")) if result.exists() else {}
+    return {
+        "name": name,
+        "started": started,
+        "seconds": round(time.time() - t0, 1),
+        "exit_code": code,
+        "metrics": metrics,
+    }
+
+
+class GpuMonitor(threading.Thread):
+    """Append one nvidia-smi sample every ``interval`` seconds (flushed, so the file is readable during the run)."""
+
+    def __init__(self, path: Path, interval: float = 10.0):
+        super().__init__(daemon=True)
+        self.path, self.interval, self.stop_event = path, interval, threading.Event()
+
+    def run(self):
+        new = not self.path.exists()
+        with self.path.open("a", encoding="utf-8") as fh:
+            if new:
+                fh.write(GPU_FIELDS + "\n")
+            while not self.stop_event.is_set():
+                fh.write(sh(f"nvidia-smi --query-gpu={GPU_FIELDS} --format=csv,noheader,nounits") + "\n")
+                fh.flush()
+                self.stop_event.wait(self.interval)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+
+
 def snapshot(opt, out: Path) -> None:
     import torch
 
     import ultralytics
+    from ultralytics.data.utils import check_det_dataset
 
     write_json(
         out / "env.json",
@@ -93,12 +164,10 @@ def snapshot(opt, out: Path) -> None:
             "cpu_count": sh("nproc"),
             "memory": sh("free -g | sed -n 2p"),
             "git_commit": sh(f"git -C {ROOT} rev-parse HEAD"),
-            "git_dirty": sh(f"git -C {ROOT} status --short"),
+            "git_dirty": sh(f"git -C {ROOT} status --short --untracked-files=no"),
         },
     )
     write_json(out / "config.json", {**vars(opt), "search_space": SEARCH_SPACE, "fitness": "1 - mAP50-95 (val split)"})
-    from ultralytics.data.utils import check_det_dataset
-
     cfg = check_det_dataset(opt.data)  # resolves split paths the same way training does
     stats = {"names": cfg["names"]}
     for split in ("train", "val", "test"):
@@ -124,88 +193,65 @@ def run_sho(opt, out: Path) -> dict:
         return yaml.safe_load(result_path.read_text(encoding="utf-8"))
 
     names = list(SEARCH_SPACE)
-    cand_csv = out / "sho_candidates.csv"
-    hist_path = out / "sho_history.jsonl"
+    cand_csv, hist_path = out / "sho_candidates.csv", out / "sho_history.jsonl"
     for p in (cand_csv, hist_path):
         p.unlink(missing_ok=True)
     with cand_csv.open("w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerow(
-            ["eval_id", "started", "seconds", "fitness", "mAP50-95", "mAP50", "precision", "recall", *names]
+            ["eval_id", "iteration", "phase", "started", "seconds", "exit_code", "fitness", *METRIC_KEYS, *names]
         )
-    counter = {"n": 0}
+    state = {"eval": 0, "phase": 0}
+    phase_names = ["init"] + [p for _ in range(opt.gmax) for p in ("predation", "offspring")]
+    workers_each = max(2, opt.workers // opt.parallel)
 
-    def objective(position: np.ndarray) -> float:
-        eval_id = counter["n"]
-        counter["n"] += 1
-        params = dict(zip(names, map(float, position)))
-        t0, started = time.time(), now()
-        model = YOLO(opt.model)
-        model.train(
-            data=opt.data,
-            epochs=opt.proxy_epochs,
-            imgsz=opt.proxy_imgsz,
-            batch=opt.batch,
-            workers=opt.workers,
-            device=opt.device,
-            seed=opt.seed,
-            deterministic=True,
-            cache="ram",
-            project=str(out / "sho_candidates"),
-            name=f"candidate-{eval_id:04d}",
-            exist_ok=True,
-            plots=False,
-            verbose=False,
-            **params,
-        )
-        box = model.trainer.metrics if hasattr(model, "trainer") else {}
-        m = float(box.get("metrics/mAP50-95(B)", np.nan))
-        fitness = 1.0 - m if np.isfinite(m) else 1.0  # a diverged candidate gets the worst fitness
+    def objective_batch(positions: np.ndarray) -> np.ndarray:
+        phase = phase_names[state["phase"]]
+        iteration = (state["phase"] + 1) // 2
+        state["phase"] += 1
+        ids = list(range(state["eval"], state["eval"] + len(positions)))
+        state["eval"] += len(positions)
+        jobs = []
+        for eval_id, position in zip(ids, positions):
+            params = dict(zip(names, map(float, position)))
+            kwargs = {
+                "data": opt.data, "epochs": opt.proxy_epochs, "imgsz": opt.proxy_imgsz, "batch": opt.proxy_batch,
+                "workers": workers_each, "device": opt.device, "seed": opt.seed, "deterministic": True,
+                "cache": "ram", "project": str(out / "sho_candidates"), "name": f"candidate-{eval_id:04d}",
+                "exist_ok": True, "plots": False, "verbose": False, **params,
+            }  # fmt: skip
+            jobs.append((f"candidate-{eval_id:04d}", params, kwargs))
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=opt.parallel) as pool:
+            runs = list(pool.map(lambda j: launch(j[0], opt.model, j[2], out), jobs))
+        fitness = []
         with cand_csv.open("a", newline="", encoding="utf-8") as fh:
-            csv.writer(fh).writerow(
-                [
-                    eval_id,
-                    started,
-                    round(time.time() - t0, 1),
-                    fitness,
-                    m,
-                    box.get("metrics/mAP50(B)"),
-                    box.get("metrics/precision(B)"),
-                    box.get("metrics/recall(B)"),
-                    *params.values(),
-                ]
-            )
-        print(f"[SHO] eval {eval_id}: mAP50-95={m:.4f} ({time.time() - t0:.0f}s)", flush=True)
-        return fitness
+            w = csv.writer(fh)
+            for eval_id, (_, params, _), run in zip(ids, jobs, runs):
+                m = run["metrics"].get(METRIC_KEYS["mAP50-95"], np.nan)
+                f = 1.0 - m if np.isfinite(m) else 1.0  # a failed/diverged candidate gets the worst fitness
+                fitness.append(f)
+                w.writerow([eval_id, iteration, phase, run["started"], run["seconds"], run["exit_code"], f,
+                            *(run["metrics"].get(k) for k in METRIC_KEYS.values()), *params.values()])  # fmt: skip
+        best = 1 - min(fitness)
+        print(f"[SHO] t={iteration} {phase:9s} evals {ids[0]}-{ids[-1]}: best mAP50-95={best:.4f} "
+              f"({time.time() - t0:.0f}s, {len(ids)} runs x{opt.parallel} parallel)", flush=True)  # fmt: skip
+        return np.asarray(fitness)
 
     def on_iteration(t, population, fitness):
         with hist_path.open("a", encoding="utf-8") as fh:
-            fh.write(
-                json.dumps(
-                    {
-                        "iteration": t,
-                        "evals_so_far": counter["n"],
-                        "fitness": fitness.tolist(),
-                        "population": population.tolist(),
-                    }
-                )
-                + "\n"
-            )
+            fh.write(json.dumps({"iteration": t, "evals_so_far": state["eval"], "fitness": fitness.tolist(),
+                                 "population": population.tolist()}) + "\n")  # fmt: skip
 
     t0 = time.time()
     best_fitness, best_position, convergence = sho(
-        opt.pop,
-        opt.gmax,
-        [b[0] for b in SEARCH_SPACE.values()],
-        [b[1] for b in SEARCH_SPACE.values()],
-        len(names),
-        objective,
-        seed=opt.seed,
-        on_iteration=on_iteration,
-    )
+        opt.pop, opt.gmax, [b[0] for b in SEARCH_SPACE.values()], [b[1] for b in SEARCH_SPACE.values()],
+        len(names), None, seed=opt.seed, on_iteration=on_iteration, fobj_batch=objective_batch,
+    )  # fmt: skip
     result = {
         "fitness": float(best_fitness),
         "proxy_mAP50-95": 1 - float(best_fitness),
-        "evaluations": counter["n"],
+        "evaluations": state["eval"],
+        "parallel": opt.parallel,
         "seconds": round(time.time() - t0, 1),
         "convergence": [float(v) for v in convergence],
         "hyperparameters": dict(zip(names, map(float, best_position))),
@@ -214,31 +260,34 @@ def run_sho(opt, out: Path) -> dict:
     return result
 
 
-def train_full(opt, out: Path, name: str, hyp: dict) -> dict:
-    run_dir = out / "train" / name
-    best = run_dir / "weights" / "best.pt"
-    timing_path = run_dir / "timing.json"
-    if best.exists() and timing_path.exists():
-        return json.loads(timing_path.read_text(encoding="utf-8"))
-    t0, started = time.time(), now()
-    YOLO(opt.model).train(
-        data=opt.data,
-        epochs=opt.epochs,
-        imgsz=opt.imgsz,
-        batch=opt.batch,
-        workers=opt.workers,
-        device=opt.device,
-        seed=opt.seed,
-        deterministic=True,
-        cache="ram",
-        project=str(out / "train"),
-        name=name,
-        exist_ok=True,
-        **hyp,
-    )
-    timing = {"started": started, "seconds": round(time.time() - t0, 1), "hyperparameters": hyp}
-    write_json(timing_path, timing)
-    return timing
+def train_full(opt, out: Path, hyps: dict[str, dict]) -> dict[str, dict]:
+    """Train each configuration for the full budget; runs not yet finished train concurrently."""
+    timings, todo = {}, []
+    for name, hyp in hyps.items():
+        timing_path = out / "train" / name / "timing.json"
+        if (out / "train" / name / "weights" / "best.pt").exists() and timing_path.exists():
+            timings[name] = json.loads(timing_path.read_text(encoding="utf-8"))
+        else:
+            todo.append((name, hyp))
+    if todo:
+        each = max(2, opt.workers // len(todo))
+        jobs = [
+            (name, {"data": opt.data, "epochs": opt.epochs, "imgsz": opt.imgsz, "batch": opt.batch, "workers": each,
+                    "device": opt.device, "seed": opt.seed, "deterministic": True, "cache": "ram",
+                    "project": str(out / "train"), "name": name, "exist_ok": True, **hyp}, hyp)
+            for name, hyp in todo
+        ]  # fmt: skip
+        print(f"[FULL] training {[j[0] for j in jobs]} concurrently", flush=True)
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            runs = list(pool.map(lambda j: launch(j[0], opt.model, j[1], out), jobs))
+        for (name, _, hyp), run in zip(jobs, runs):
+            if run["exit_code"] != 0:
+                raise RuntimeError(f"full training '{name}' failed; see {out / 'logs' / (name + '.log')}")
+            timings[name] = {"started": run["started"], "seconds": run["seconds"], "concurrent_with": len(jobs) - 1,
+                             "hyperparameters": hyp}  # fmt: skip
+            write_json(out / "train" / name / "timing.json", timings[name])
+            print(f"[FULL] {name} done in {run['seconds'] / 3600:.2f} h", flush=True)
+    return timings
 
 
 def evaluate(opt, out: Path, runs: dict[str, dict]) -> None:
@@ -249,89 +298,50 @@ def evaluate(opt, out: Path, runs: dict[str, dict]) -> None:
         weights = out / "train" / name / "weights" / "best.pt"
         for split in ("val", "test"):
             model = YOLO(str(weights))
-            r = model.val(
-                data=opt.data,
-                split=split,
-                imgsz=opt.imgsz,
-                batch=opt.batch,
-                device=opt.device,
-                project=str(out / "eval"),
-                name=f"{name}-{split}",
-                exist_ok=True,
-                plots=True,
-            )
+            r = model.val(data=opt.data, split=split, imgsz=opt.imgsz, batch=opt.batch, device=opt.device,
+                          project=str(out / "eval"), name=f"{name}-{split}", exist_ok=True, plots=True)  # fmt: skip
             p, rc = float(r.box.mp), float(r.box.mr)
-            rows.append(
-                {
-                    "model": name,
-                    "split": split,
-                    "mAP50": float(r.box.map50),
-                    "mAP50-95": float(r.box.map),
-                    "precision": p,
-                    "recall": rc,
-                    "f1": 2 * p * rc / (p + rc) if p + rc else 0.0,
-                    "params_M": sum(x.numel() for x in model.model.parameters()) / 1e6,
-                    "GFLOPs": get_flops(model.model, opt.imgsz),
-                    "size_MB": weights.stat().st_size / 2**20,
-                    "preprocess_ms": r.speed["preprocess"],
-                    "inference_ms": r.speed["inference"],
-                    "postprocess_ms": r.speed["postprocess"],
-                    "train_hours": timing["seconds"] / 3600,
-                }
-            )
+            rows.append({
+                "model": name, "split": split, "mAP50": float(r.box.map50), "mAP50-95": float(r.box.map),
+                "precision": p, "recall": rc, "f1": 2 * p * rc / (p + rc) if p + rc else 0.0,
+                "params_M": sum(x.numel() for x in model.model.parameters()) / 1e6,
+                "GFLOPs": get_flops(model.model, opt.imgsz),
+                "size_MB": weights.stat().st_size / 2**20,
+                "preprocess_ms": r.speed["preprocess"], "inference_ms": r.speed["inference"],
+                "postprocess_ms": r.speed["postprocess"], "train_hours": timing["seconds"] / 3600,
+            })  # fmt: skip
             for i, c in enumerate(r.box.ap_class_index):
-                per_class.append(
-                    {
-                        "model": name,
-                        "split": split,
-                        "class": r.names[int(c)],
-                        "AP50": float(r.box.ap50[i]),
-                        "AP50-95": float(r.box.ap[i]),
-                    }
-                )
-    with (out / "summary.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
-    with (out / "per_class.csv").open("w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(per_class[0]))
-        w.writeheader()
-        w.writerows(per_class)
+                per_class.append({"model": name, "split": split, "class": r.names[int(c)],
+                                  "AP50": float(r.box.ap50[i]), "AP50-95": float(r.box.ap[i])})  # fmt: skip
+    for path, data in ((out / "summary.csv", rows), (out / "per_class.csv", per_class)):
+        with path.open("w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(data[0]))
+            w.writeheader()
+            w.writerows(data)
     write_json(out / "summary.json", rows)
 
 
 def main(opt):
     out = Path(opt.out).resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    gpu_log = subprocess.Popen(
-        [
-            "nvidia-smi",
-            f"--query-gpu={GPU_FIELDS}",
-            "--format=csv",
-            "-l",
-            "10",
-            "-f",
-            str(out / f"gpu_usage_{int(time.time())}.csv"),
-        ]
-    )
-    stages = {}
+    (out / "logs").mkdir(parents=True, exist_ok=True)
+    monitor = GpuMonitor(out / "gpu_usage.csv")
+    monitor.start()
     try:
         if not (out / "env.json").exists():
             snapshot(opt, out)
-        t = time.time()
         sho_result = run_sho(opt, out)
-        stages["sho"] = sho_result.get("seconds", round(time.time() - t, 1))
-        runs = {
-            "sho": train_full(opt, out, "sho", sho_result["hyperparameters"]),
-            "baseline": train_full(opt, out, "baseline", {}),
-        }
-        stages.update({k: v["seconds"] for k, v in runs.items()})
+        runs = train_full(opt, out, {"sho": sho_result["hyperparameters"], "baseline": {}})
         evaluate(opt, out, runs)
-        write_json(out / "timings.json", {"seconds": stages, "finished": now()})
+        write_json(out / "timings.json", {"seconds": {"sho_search": sho_result["seconds"],
+                                                      **{k: v["seconds"] for k, v in runs.items()}},
+                                          "finished": now()})  # fmt: skip
         print(f"DONE -> {out}", flush=True)
     finally:
-        gpu_log.terminate()
+        monitor.stop_event.set()
 
 
 if __name__ == "__main__":
-    main(parse_opt())
+    if len(sys.argv) == 3 and sys.argv[1] == "--worker":
+        worker(sys.argv[2])
+    else:
+        main(parse_opt())
