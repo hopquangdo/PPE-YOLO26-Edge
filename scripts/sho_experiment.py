@@ -198,9 +198,21 @@ def run_sho(opt, out: Path) -> dict:
         p.unlink(missing_ok=True)
     with cand_csv.open("w", newline="", encoding="utf-8") as fh:
         csv.writer(fh).writerow(
-            ["eval_id", "iteration", "phase", "started", "seconds", "exit_code", "fitness", *METRIC_KEYS, *names]
+            [
+                "eval_id",
+                "iteration",
+                "phase",
+                "reused",
+                "started",
+                "seconds",
+                "exit_code",
+                "fitness",
+                *METRIC_KEYS,
+                *names,
+            ]
         )
     state = {"eval": 0, "phase": 0}
+    done: dict[tuple, dict] = {}  # position -> run; training is deterministic, so identical positions are reused
     phase_names = ["init"] + [p for _ in range(opt.gmax) for p in ("predation", "offspring")]
     workers_each = max(2, opt.workers // opt.parallel)
 
@@ -210,31 +222,40 @@ def run_sho(opt, out: Path) -> dict:
         state["phase"] += 1
         ids = list(range(state["eval"], state["eval"] + len(positions)))
         state["eval"] += len(positions)
-        jobs = []
+        jobs, keys = [], []
         for eval_id, position in zip(ids, positions):
+            key = tuple(np.round(position, 12))
+            keys.append(key)
+            if key in done or key in keys[:-1]:
+                continue
             params = dict(zip(names, map(float, position)))
             kwargs = {
                 "data": opt.data, "epochs": opt.proxy_epochs, "imgsz": opt.proxy_imgsz, "batch": opt.proxy_batch,
                 "workers": workers_each, "device": opt.device, "seed": opt.seed, "deterministic": True,
-                "cache": "ram", "project": str(out / "sho_candidates"), "name": f"candidate-{eval_id:04d}",
+                "cache": False, "project": str(out / "sho_candidates"), "name": f"candidate-{eval_id:04d}",
                 "exist_ok": True, "plots": False, "verbose": False, **params,
             }  # fmt: skip
-            jobs.append((f"candidate-{eval_id:04d}", params, kwargs))
+            jobs.append((key, f"candidate-{eval_id:04d}", kwargs))
         t0 = time.time()
         with ThreadPoolExecutor(max_workers=opt.parallel) as pool:
-            runs = list(pool.map(lambda j: launch(j[0], opt.model, j[2], out), jobs))
+            for (key, *_), run in zip(jobs, pool.map(lambda j: launch(j[1], opt.model, j[2], out), jobs)):
+                done[key] = run
+        new = {j[0] for j in jobs}
         fitness = []
         with cand_csv.open("a", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
-            for eval_id, (_, params, _), run in zip(ids, jobs, runs):
+            for i, (eval_id, key, position) in enumerate(zip(ids, keys, positions)):
+                run = done[key]
+                reused = key not in new or key in keys[:i]
                 m = run["metrics"].get(METRIC_KEYS["mAP50-95"], np.nan)
                 f = 1.0 - m if np.isfinite(m) else 1.0  # a failed/diverged candidate gets the worst fitness
                 fitness.append(f)
-                w.writerow([eval_id, iteration, phase, run["started"], run["seconds"], run["exit_code"], f,
-                            *(run["metrics"].get(k) for k in METRIC_KEYS.values()), *params.values()])  # fmt: skip
+                w.writerow([eval_id, iteration, phase, int(reused), run["started"], 0 if reused else run["seconds"],
+                            run["exit_code"], f, *(run["metrics"].get(k) for k in METRIC_KEYS.values()),
+                            *map(float, position)])  # fmt: skip
         best = 1 - min(fitness)
         print(f"[SHO] t={iteration} {phase:9s} evals {ids[0]}-{ids[-1]}: best mAP50-95={best:.4f} "
-              f"({time.time() - t0:.0f}s, {len(ids)} runs x{opt.parallel} parallel)", flush=True)  # fmt: skip
+              f"({time.time() - t0:.0f}s, {len(jobs)} trained + {len(ids) - len(jobs)} reused, x{opt.parallel} parallel)", flush=True)  # fmt: skip
         return np.asarray(fitness)
 
     def on_iteration(t, population, fitness):
@@ -273,7 +294,7 @@ def train_full(opt, out: Path, hyps: dict[str, dict]) -> dict[str, dict]:
         each = max(2, opt.workers // len(todo))
         jobs = [
             (name, {"data": opt.data, "epochs": opt.epochs, "imgsz": opt.imgsz, "batch": opt.batch, "workers": each,
-                    "device": opt.device, "seed": opt.seed, "deterministic": True, "cache": "ram",
+                    "device": opt.device, "seed": opt.seed, "deterministic": True, "cache": False,
                     "project": str(out / "train"), "name": name, "exist_ok": True, **hyp}, hyp)
             for name, hyp in todo
         ]  # fmt: skip
