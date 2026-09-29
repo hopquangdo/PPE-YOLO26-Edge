@@ -37,10 +37,21 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from optimization.sho import sho
-from scripts.sho_search import SEARCH_SPACE
+from scripts.sho_search import SEARCH_SPACE as FULL_SPACE
 from ultralytics import YOLO
 
 GPU_FIELDS = "timestamp,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu,power.draw"
+# Optimization-only space (augmentation stays at Ultralytics defaults); bounds suited to AdamW.
+OPTIM_SPACE = {
+    "lr0": (1e-4, 3e-3),
+    "lrf": (0.01, 0.5),
+    "momentum": (0.8, 0.98),  # AdamW beta1
+    "weight_decay": (0.0, 0.001),
+    "warmup_epochs": (0.0, 5.0),
+    "warmup_momentum": (0.5, 0.95),
+}
+SPACES = {"full": FULL_SPACE, "optim": OPTIM_SPACE}
+SEARCH_SPACE = FULL_SPACE  # set from --space in main()
 METRIC_KEYS = {
     "mAP50-95": "metrics/mAP50-95(B)",
     "mAP50": "metrics/mAP50(B)",
@@ -67,6 +78,10 @@ def parse_opt():
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default="0")
     p.add_argument("--out", required=True)
+    p.add_argument("--space", choices=list(SPACES), default="full", help="full: 18 hparams; optim: 6 optimizer hparams")
+    p.add_argument("--optimizer", default="auto", help="fix the optimizer so lr0/momentum are not overridden")
+    p.add_argument("--proxy-close-mosaic", type=int, default=None, help="close_mosaic for proxy runs")
+    p.add_argument("--skip-baseline", action="store_true", help="train only the SHO configuration")
     return p.parse_args()
 
 
@@ -216,6 +231,7 @@ def run_sho(opt, out: Path) -> dict:
     done: dict[tuple, dict] = {}  # position -> run; training is deterministic, so identical positions are reused
     phase_names = ["init"] + [p for _ in range(opt.gmax) for p in ("predation", "offspring")]
     workers_each = max(2, opt.workers // opt.parallel)
+    proxy_extra = {} if opt.proxy_close_mosaic is None else {"close_mosaic": opt.proxy_close_mosaic}
 
     def objective_batch(positions: np.ndarray) -> np.ndarray:
         phase = phase_names[state["phase"]]
@@ -239,7 +255,7 @@ def run_sho(opt, out: Path) -> dict:
                 "data": opt.data, "epochs": opt.proxy_epochs, "imgsz": opt.proxy_imgsz, "batch": opt.proxy_batch,
                 "workers": workers_each, "device": opt.device, "seed": opt.seed, "deterministic": True,
                 "cache": False, "project": str(out / "sho_candidates"), "name": f"candidate-{eval_id:04d}",
-                "exist_ok": True, "plots": False, "verbose": False, **params,
+                "exist_ok": True, "plots": False, "verbose": False, "optimizer": opt.optimizer, **proxy_extra, **params,
             }  # fmt: skip
             jobs.append((key, f"candidate-{eval_id:04d}", kwargs))
         t0 = time.time()
@@ -319,7 +335,7 @@ def train_full(opt, out: Path, hyps: dict[str, dict]) -> dict[str, dict]:
         jobs = [
             (name, {"data": opt.data, "epochs": opt.epochs, "imgsz": opt.imgsz, "batch": opt.batch, "workers": each,
                     "device": opt.device, "seed": opt.seed, "deterministic": True, "cache": False,
-                    "patience": opt.patience, "project": str(out / "train"), "name": name, "exist_ok": True, **hyp}, hyp)
+                    "patience": opt.patience, "optimizer": opt.optimizer, "project": str(out / "train"), "name": name, "exist_ok": True, **hyp}, hyp)
             for name, hyp in todo
         ]  # fmt: skip
         print(f"[FULL] training {[j[0] for j in jobs]} concurrently", flush=True)
@@ -367,6 +383,8 @@ def evaluate(opt, out: Path, runs: dict[str, dict]) -> None:
 
 
 def main(opt):
+    global SEARCH_SPACE
+    SEARCH_SPACE = SPACES[opt.space]
     out = Path(opt.out).resolve()
     (out / "logs").mkdir(parents=True, exist_ok=True)
     monitor = GpuMonitor(out / "gpu_usage.csv")
@@ -375,7 +393,8 @@ def main(opt):
         if not (out / "env.json").exists():
             snapshot(opt, out)
         sho_result = run_sho(opt, out)
-        runs = train_full(opt, out, {"sho": sho_result["hyperparameters"], "baseline": {}})
+        configs = {"sho": sho_result["hyperparameters"]} | ({} if opt.skip_baseline else {"baseline": {}})
+        runs = train_full(opt, out, configs)
         evaluate(opt, out, runs)
         write_json(out / "timings.json", {"seconds": {"sho_search": sho_result["seconds"],
                                                       **{k: v["seconds"] for k, v in runs.items()}},
