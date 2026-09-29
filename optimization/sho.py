@@ -4,6 +4,7 @@ The optimizer is deliberately independent of Ultralytics so that its update
 rules can be tested with inexpensive mathematical objectives before running
 YOLO training.
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -20,20 +21,20 @@ def initialization(pop: int, dim: int, lb, ub, rng: np.random.Generator | None =
     return (rng or np.random.default_rng()).uniform(lower, upper, size=(pop, dim))
 
 
-def levy(dim: int | tuple[int, ...], beta: float = 1.5, rng: np.random.Generator | None = None) -> np.ndarray:
-    """Return a Levy-flight step using Mantegna's method."""
+def levy(
+    dim: int | tuple[int, ...], beta: float = 1.5, rng: np.random.Generator | None = None, scale: float = 0.01
+) -> np.ndarray:
+    """Return a Levy-flight step ``s * w * sigma / |k|^(1/beta)`` (Mantegna), with ``s = 0.01`` as in SHO Eq. (2.9)."""
     shape = (dim,) if isinstance(dim, int) else tuple(dim)
     if not shape or any(size < 1 for size in shape) or not 0 < beta <= 2:
         raise ValueError("dim must be positive and beta must be in (0, 2]")
     generator = rng or np.random.default_rng()
-    sigma = (
-        gamma(1 + beta)
-        * np.sin(np.pi * beta / 2)
-        / (gamma((1 + beta) / 2) * beta * 2 ** ((beta - 1) / 2))
-    ) ** (1 / beta)
+    sigma = (gamma(1 + beta) * np.sin(np.pi * beta / 2) / (gamma((1 + beta) / 2) * beta * 2 ** ((beta - 1) / 2))) ** (
+        1 / beta
+    )
     numerator = generator.normal(0, sigma, shape)
     denominator = np.maximum(np.abs(generator.normal(0, 1, shape)), np.finfo(float).eps) ** (1 / beta)
-    return numerator / denominator
+    return scale * numerator / denominator
 
 
 def sho(
@@ -44,8 +45,12 @@ def sho(
     dim: int,
     fobj: Callable[[np.ndarray], float],
     seed: int | None = None,
+    on_iteration: Callable[[int, np.ndarray, np.ndarray], None] | None = None,
 ) -> tuple[float, np.ndarray, np.ndarray]:
     """Minimize ``fobj`` with the sea-horse optimization algorithm.
+
+    ``on_iteration(t, population, fitness)`` is called after initialization (t=0) and after each selection step,
+    with the population sorted best-first, so callers can record the search history.
 
     Returns:
         Best objective value, best position, and the best value per iteration.
@@ -63,6 +68,9 @@ def sho(
     best_position = population[best_index].copy()
     best_fitness = float(fitness[best_index])
     convergence = np.empty(max_iter, dtype=float)
+    if on_iteration:
+        order = np.argsort(fitness)
+        on_iteration(0, population[order].copy(), fitness[order].copy())
 
     for iteration in range(1, max_iter + 1):
         beta = rng.normal(size=(pop, dim))
@@ -94,9 +102,10 @@ def sho(
         for index in range(pop):
             for coordinate in range(dim):
                 if r2[index] >= 0.1:
-                    hunted[index, coordinate] = alpha * (elite[index, coordinate] - rng.random() * moved[index, coordinate]) + (
-                        1 - alpha
-                    ) * elite[index, coordinate]
+                    hunted[index, coordinate] = (
+                        alpha * (elite[index, coordinate] - rng.random() * moved[index, coordinate])
+                        + (1 - alpha) * elite[index, coordinate]
+                    )
                 else:
                     hunted[index, coordinate] = (1 - alpha) * (
                         moved[index, coordinate] - rng.random() * elite[index, coordinate]
@@ -123,6 +132,8 @@ def sho(
             best_fitness = float(fitness[0])
             best_position = population[0].copy()
         convergence[iteration - 1] = best_fitness
+        if on_iteration:
+            on_iteration(iteration, population.copy(), fitness.copy())
 
     return best_fitness, best_position, convergence
 

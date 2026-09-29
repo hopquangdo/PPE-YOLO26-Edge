@@ -1,7 +1,7 @@
 import numpy as np
 
-from optimization.sho import sho
 from optimization.objective import build_yolo_objective
+from optimization.sho import levy, sho
 
 
 def test_sho_minimizes_sphere():
@@ -12,6 +12,30 @@ def test_sho_minimizes_sphere():
     assert position.shape == (3,)
     assert np.all(position >= -5)
     assert np.all(position <= 5)
+
+
+def test_levy_step_is_scaled_by_s():
+    # Eq. (2.9): Levy = s * w * sigma / |k|^(1/beta) with s = 0.01
+    raw = levy((1000, 4), rng=np.random.default_rng(0), scale=1.0)
+    scaled = levy((1000, 4), rng=np.random.default_rng(0))
+    np.testing.assert_allclose(scaled, 0.01 * raw)
+
+
+def test_sho_reports_every_iteration():
+    history = []
+    sho(
+        6,
+        4,
+        -5,
+        5,
+        2,
+        lambda value: np.sum(value**2),
+        seed=1,
+        on_iteration=lambda t, pop, fit: history.append((t, pop.shape, fit[0])),
+    )
+    assert [h[0] for h in history] == [0, 1, 2, 3, 4]
+    assert all(h[1] == (6, 2) for h in history)
+    assert all(a[2] >= b[2] for a, b in zip(history, history[1:]))  # best fitness never worsens
 
 
 class _BoxMetrics:
@@ -39,8 +63,9 @@ def test_yolo_objective_decodes_candidate():
         models.append((path, model))
         return model
 
-    objective = build_yolo_objective("model.pt", "data.yaml", {"lr0": (0.0, 1.0), "mosaic": (0.0, 1.0)}, 2, 320,
-                                     model_factory=factory)
+    objective = build_yolo_objective(
+        "model.pt", "data.yaml", {"lr0": (0.0, 1.0), "mosaic": (0.0, 1.0)}, 2, 320, model_factory=factory
+    )
     assert objective(np.array([0.2, 0.8])) == 0.25
     assert models[0][0] == "model.pt"
     assert models[0][1].calls[0]["lr0"] == 0.2
