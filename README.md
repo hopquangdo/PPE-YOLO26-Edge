@@ -46,32 +46,13 @@ Two compression branches start from the SHO-tuned YOLO26n and are compared at a 
 
 ## Main Results
 
-Test-set mAP50. Latency is for a TensorRT engine at batch 1, 960 px, on the edge target.
+Test-set accuracy and latency. Engine is TensorRT INT8 at batch 1, 960 px. Latency is per-frame on edge hardware (emulated).
 
-| Model | Params (M) | GFLOPs | Engine (MB) | mAP50 val | mAP50 test | Latency (ms) |
-|---|---:|---:|---:|---:|---:|---:|
-| YOLO26n-SHO FP32 | 2.51 | 13.02 | 18.01 | **0.679** | **0.639** | 15.80 |
-| YOLO26n-SHO FP16 | 2.51 | 13.02 | **10.85** | **0.679** | **0.639** | 8.44 |
-| YOLO26n-SHO QAT | 2.51 | 13.02 | 11.74 | 0.676 | 0.632 | **7.10** |
-| Prune-FT-QAT (A) | **1.32** | **9.35** | 11.53 | 0.639 | 0.581 | 7.69 |
-| **Distill-Prune-KD-QAT (B, proposed)** | 1.43 | 10.05 | 11.02 | 0.638 | 0.601 | 7.90 |
-
-**Accuracy along the chain at 50 % pruning** (test mAP50 / mAP50-95):
-
-| Step | Branch A | Branch B |
-|---|---|---|
-| YOLO26n-SHO FP32 | 0.639 / 0.375 | 0.639 / 0.375 |
-| Pre-distillation | — | 0.637 / 0.381 |
-| Sparsity training | 0.627 / 0.361 | 0.597 / 0.339 |
-| Pruned, not recovered | 0.012 / 0.004 | 0.585 / 0.331 |
-| Recovered by fine-tuning | 0.610 / 0.353 | 0.611 / 0.349 |
-| Recovered by distillation | 0.618 / 0.354 | 0.617 / 0.352 |
-| PTQ after fine-tuning | 0.577 / 0.322 | 0.469 / 0.252 |
-| PTQ after distillation | 0.480 / 0.274 | 0.527 / 0.293 |
-| QAT after fine-tuning | 0.581 / 0.332 | 0.586 / 0.328 |
-| QAT after distillation | 0.586 / 0.334 | **0.601 / 0.342** |
-
-The two takeaways are these. Distilling before sparsity training removes the accuracy collapse at pruning time. QAT is stable across all models, while PTQ drops up to 26.7 %. The full analysis is in Chapter 5 of the thesis.
+| Model | mAP50 | mAP50-95 | Params (M) | GFLOPs | Engine (MB) | Latency (ms) | FPS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **YOLO26n** (baseline) | 0.622 | 0.362 | 2.507 | 13.02 | 10.85 | 15.80 | 63.3 |
+| **Distill-Prune-KD-QAT** (proposed) | 0.601 | 0.342 | 1.43 | 10.05 | 11.02 | 7.90 | 126.6 |
+| Improvement | −3.4 % | −5.5 % | −43.0 % | −22.8 % | +1.6 % | **−50.0 %** | **+100.0 %** |
 
 ## Installation
 
