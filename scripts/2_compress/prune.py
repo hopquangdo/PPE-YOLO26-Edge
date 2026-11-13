@@ -157,9 +157,21 @@ def main(opt):
         g = gamma.abs()
         floor = min(g.numel(), max(opt.min_keep, math.ceil(opt.min_keep_frac * g.numel())))
         keep = max(int(g.ge(thre).sum().item()), floor)
+        if opt.round_to > 0 and name in chunk_bn_list and g.numel() % 2 == 0:
+            # Chunked layer (C3k2/C2PSA cv1): its output is split into two halves that take different paths, so each half
+            # is rounded to K on its own. Rounding only the total leaves e.g. 25 + 39 channels: the split falls inside an
+            # INT8 32-channel block and TensorRT has to copy the tensors at the split and the concat (extra Reformat layers).
+            mask = torch.zeros_like(g)
+            h = g.numel() // 2
+            for lo in (0, h):
+                gh = g[lo:lo + h]
+                fl = min(h, max(opt.min_keep, math.ceil(opt.min_keep_frac * h)))
+                kh = max(int(gh.ge(thre).sum().item()), fl)
+                kh = min(math.ceil(kh / opt.round_to) * opt.round_to, h)
+                mask[lo + gh.topk(kh).indices] = 1.0
+            return mask
         if opt.round_to > 0:
-            k = opt.round_to * (2 if name in chunk_bn_list else 1)  # chunked layers: each half stays a multiple of K
-            keep = min(math.ceil(keep / k) * k, g.numel())
+            keep = min(math.ceil(keep / opt.round_to) * opt.round_to, g.numel())
         elif name in chunk_bn_list and keep % 2 == 1:
             keep = min(keep + 1, g.numel())  # chunked layers need an even channel count
         mask = torch.zeros_like(g)

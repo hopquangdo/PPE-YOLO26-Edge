@@ -114,6 +114,7 @@ def find_scale_groups(model: torch.nn.Module, imgsz: int = 320, device: str | to
 
     groups = _Groups()
     origin: dict[int, list[int]] = {}  # tensor id -> the quantizers whose output it is (or passed through unchanged)
+    readers: dict[int, int] = {}  # float tensor id -> first non-conv quantizer that reads it
     for event in events:
         kind = event[0]
         if kind == "q":
@@ -121,6 +122,13 @@ def find_scale_groups(model: torch.nn.Module, imgsz: int = 320, device: str | to
             key = groups.add(module)
             for source in origin.get(tin, []):
                 groups.union(source, key)  # re-quantizing a tensor that was quantized already
+            if not names[id(module)].endswith("conv._input_quantizer"):
+                # Two non-conv quantizers (concat, upsample, split, add) reading one float tensor share a scale, so the
+                # producing conv can emit a single INT8 tensor (e.g. a C3k2 output read by both an upsample and a concat).
+                if tin in readers:
+                    groups.union(readers[tin], key)
+                else:
+                    readers[tin] = key
             origin[tout] = [key]
         elif kind == "pass":
             _, tin, outs = event
