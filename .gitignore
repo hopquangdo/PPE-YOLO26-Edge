@@ -206,3 +206,15 @@ results.csv
 
 # Thesis report (local only)
 DATN/
+
+# Dataset archives (too big for GitHub)
+dataset/**/*.rar
+dataset/label9/
+
+# README figures
+!assets/readme/*.png
+
+# Third-party reference material (kept locally, not published)
+docs/thesis_*.pdf
+docs/sho_pages.txt
+docs/reports/
