@@ -22,7 +22,7 @@
 
 ## Highlights
 
-- **SHO hyperparameter search.** A Selfish Herd Optimizer tunes YOLO26 training hyperparameters. It ships as `ultralytics/engine/sho/`, an alternative to the built-in evolutionary tuner.
+- **SHO hyperparameter search.** A Sea-Horse Optimizer (Zhao et al., 2023) tunes YOLO26 training hyperparameters. It ships as `ultralytics/engine/sho/`, an alternative to the built-in evolutionary tuner.
 - **Distill → sparsify → prune → recover → QAT.** The proposed model removes **43.0 % of parameters** and **22.8 % of GFLOPs** from YOLO26n-SHO and keeps **94 % of its mAP50** (0.601 vs 0.639 on the test set).
 - **INT8 TensorRT on the edge.** It runs at **7.90 ms** per frame at batch 1, which is **2.0× faster than FP32** and 6.4 % faster than FP16 of the uncompressed model.
 - **Multi-stream inference.** A DeepStream pipeline delivers **121.0 FPS** with one camera and **17.9 FPS per camera** with eight cameras, above the 15 FPS real-time target.
