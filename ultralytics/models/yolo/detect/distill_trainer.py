@@ -176,6 +176,11 @@ class DistillMixin:
         reg_kd = reg_kd_loss(student_head["boxes"], teacher_head["boxes"], s_boxes_dec, t_boxes_dec)
 
         total = task_loss + self._lambda_cwd * cwd + self._kd_alpha * (cls_kd + reg_kd)
+        # The fallback above is silent, so log the distill terms now and then to prove they are active and finite.
+        self._kd_calls = getattr(self, "_kd_calls", 0) + 1
+        if self._kd_calls == 1 or self._kd_calls % 200 == 0:
+            LOGGER.info(f"[distill] step {self._kd_calls}: task={float(task_loss.detach().sum()):.3f} cwd={float(cwd.detach()):.4f} "
+                        f"cls_kd={float(cls_kd.detach()):.4f} reg_kd={float(reg_kd.detach()):.4f} alpha={self._kd_alpha:.3f}")
         return total, loss_items
 
 

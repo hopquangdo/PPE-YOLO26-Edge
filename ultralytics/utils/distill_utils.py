@@ -139,6 +139,10 @@ def reg_kd_loss(
     ``*_boxes_decoded`` theo layout (B, 4, N) của ``dist2bbox`` (4 thành phần box nằm ở dim=1, như trong
     ``DetectPruned._inference``, head_pruned.py:115) — hàm này tự transpose sang (B, N, 4) bên trong để tính GIoU.
     """
+    # Under AMP these arrive as fp16; box areas in pixels at 960 px (up to ~9e5) overflow fp16 (max 65504) inside GIoU
+    # and turn the whole loss into NaN. Element-wise ops are not autocast, so casting here keeps the term in fp32.
+    student_boxes_raw, teacher_boxes_raw = student_boxes_raw.float(), teacher_boxes_raw.float()
+    student_boxes_decoded, teacher_boxes_decoded = student_boxes_decoded.float(), teacher_boxes_decoded.float()
     smooth_l1 = F.smooth_l1_loss(student_boxes_raw, teacher_boxes_raw.detach())
     s_dec = student_boxes_decoded.transpose(1, 2)
     t_dec = teacher_boxes_decoded.detach().transpose(1, 2)

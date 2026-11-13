@@ -85,6 +85,10 @@ class DetectPruned(nn.Module):
     def end2end(self, value):
         self._end2end = value
 
+    def fuse(self) -> None:
+        """Remove the one2many head for inference, as ``Detect.fuse`` does (only one2one is used at inference)."""
+        self.cv2 = self.cv3 = None
+
     def forward_head(self, x, box_head=None, cls_head=None):
         if box_head is None or cls_head is None:
             return {}

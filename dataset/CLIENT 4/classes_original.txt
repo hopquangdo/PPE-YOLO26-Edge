@@ -1,0 +1,7 @@
+gloves
+helmet
+no_gloves
+no_helmet
+no_vest
+person
+vest

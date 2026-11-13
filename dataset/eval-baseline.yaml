@@ -1,0 +1,20 @@
+# Tập đánh giá: BASELINE/v1, BASELINE/v2
+train:
+  - BASELINE/v1/train/images
+  - BASELINE/v2/train/images
+val:
+  - BASELINE/v1/valid/images
+  - BASELINE/v2/valid/images
+test:
+  - BASELINE/v1/test/images
+  - BASELINE/v2/test/images
+names:
+  0: person
+  1: helmet
+  2: no_helmet
+  3: vest
+  4: no_vest
+  5: gloves
+  6: no_gloves
+  7: boots
+  8: no_boots

@@ -21,6 +21,14 @@ from pytorch_quantization import nn as quant_nn
 from pytorch_quantization.nn.modules import _utils
 from pytorch_quantization.tensor_quant import QuantDescriptor
 
+# Cách hiệu chuẩn activation cho các quantizer của khối split/concat/add/upsample và cho QuantConv2d.
+# "max" là mặc định của pytorch-quantization (nhạy với outlier); "histogram" cho phép tính amax bằng entropy, percentile hoặc mse.
+CALIB = {"method": "max"}
+
+
+def input_desc():
+    return QuantDescriptor(calib_method=CALIB["method"])
+
 # Các class dùng chung một forward quantized vì cùng pattern
 # split(cv1_split_sections) -> submodules -> concat -> cv2 (block_pruned.py).
 _C3K2_LIKE_CLASSES = ("C3k2Pruned", "C3k2C3kPruned", "C3k2AttnPruned")
@@ -73,8 +81,8 @@ class QuantAdd(torch.nn.Module, _utils.QuantMixin):
     def __init__(self, quantization):
         super().__init__()
         if quantization:
-            self._input0_quantizer = quant_nn.TensorQuantizer(QuantDescriptor())
-            self._input1_quantizer = quant_nn.TensorQuantizer(QuantDescriptor())
+            self._input0_quantizer = quant_nn.TensorQuantizer(input_desc())
+            self._input1_quantizer = quant_nn.TensorQuantizer(input_desc())
         self.quantization = quantization
 
     def forward(self, x, y):
@@ -92,7 +100,7 @@ class QuantC3k2SplitPruned(torch.nn.Module):
 
     def __init__(self, split_sections):
         super().__init__()
-        self._input0_quantizer = quant_nn.TensorQuantizer(QuantDescriptor())
+        self._input0_quantizer = quant_nn.TensorQuantizer(input_desc())
         self.split_sections = split_sections
 
     def forward(self, x):
@@ -104,8 +112,8 @@ class QuantConcat(torch.nn.Module):
 
     def __init__(self, dim):
         super().__init__()
-        self._input0_quantizer = quant_nn.TensorQuantizer(QuantDescriptor())
-        self._input1_quantizer = quant_nn.TensorQuantizer(QuantDescriptor())
+        self._input0_quantizer = quant_nn.TensorQuantizer(input_desc())
+        self._input1_quantizer = quant_nn.TensorQuantizer(input_desc())
         self.dim = dim
 
     def forward(self, x, dim):
@@ -122,7 +130,7 @@ class QuantUpsample(torch.nn.Module):
         self.size = size
         self.scale_factor = scale_factor
         self.mode = mode
-        self._input_quantizer = quant_nn.TensorQuantizer(QuantDescriptor())
+        self._input_quantizer = quant_nn.TensorQuantizer(input_desc())
 
     def forward(self, x):
         return F.interpolate(self._input_quantizer(x), self.size, self.scale_factor, self.mode)

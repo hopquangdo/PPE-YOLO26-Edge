@@ -186,13 +186,10 @@ class DetectionTrainer(BaseTrainer):
             )
             model = DetectionModelPruned(maskbndict, cfg, nc=self.data["nc"], verbose=verbose and RANK == -1)
             if weights:
+                # Keep the trained head as loaded. A bias_init() here used to reset the head of the pruned checkpoint
+                # (box bias 2.0, cls bias prior), throwing away its training: val mAP fell to ~0 at epoch 1 even for a
+                # near-lossless 20% prune (exp08). prune.py no longer prunes the head, so nothing needs re-initialising.
                 model.load(weights)
-                # Re-init detect head biases after load (sparse/pruned cls biases are often near-zero → no detections).
-                from ultralytics.nn.modules.head_pruned import DetectPruned
-
-                head = model.model[-1]
-                if isinstance(head, DetectPruned):
-                    head.bias_init()
         else:
             model = DetectionModel(cfg, nc=self.data["nc"], ch=self.data["channels"], verbose=verbose and RANK == -1)
             if weights:

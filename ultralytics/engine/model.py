@@ -787,7 +787,10 @@ class Model(torch.nn.Module):
             if isinstance(pretrained, (str, Path)):
                 weights, _ = load_checkpoint(pretrained)
             maskbndict = self.ckpt.get("maskbndict", None) if self.ckpt else None
-            self.trainer.model = self.trainer.get_model(weights=weights, cfg=self.model.yaml, maskbndict=maskbndict)
+            self.trainer.maskbndict = maskbndict  # carried into saved checkpoints so a pruned model can be trained again
+            self.trainer.model = self.trainer.get_model(
+                weights=weights, cfg=self.model.yaml, maskbndict=maskbndict
+            )
             self.model = self.trainer.model
 
         self.trainer.train()

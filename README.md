@@ -37,21 +37,14 @@ The task is detecting 9 classes of personal protective equipment on construction
   <em>Compression pipeline: (a) two branches, (b) BatchNorm sparsity training, (c) global channel pruning, (d) accuracy recovery, (e) quantization and deployment.</em>
 </p>
 
-Two compression branches start from the SHO-tuned YOLO26n and are compared at a 50 % channel-pruning ratio:
-
-| Branch | Chain | INT8 model |
-|---|---|---|
-| A | sparsity training → prune → fine-tune → QAT | Prune-FT-QAT |
-| B | distillation from YOLO26s-SHO → sparsity training → prune → distillation → QAT | **Distill-Prune-KD-QAT** (proposed) |
-
 ## Main Results
 
 Test-set accuracy and latency. Engine is TensorRT INT8 at batch 1, 960 px. Latency is per-frame on edge hardware (emulated).
 
 | Model | mAP50 | mAP50-95 | Params (M) | GFLOPs | Engine (MB) | Latency (ms) | FPS |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **YOLO26n** (baseline) | 0.622 | 0.362 | 2.507 | 13.02 | 10.85 | 15.80 | 63.3 |
-| **Distill-Prune-KD-QAT** (proposed) | 0.601 | 0.342 | 1.43 | 10.05 | 11.02 | 7.90 | 126.6 |
+| **YOLO26n** | 0.622 | 0.362 | 2.507 | 13.02 | 10.85 | 15.80 | 63.3 |
+| **Our** | 0.601 | 0.342 | 1.43 | 10.05 | 11.02 | 7.90 | 126.6 |
 | Improvement | −3.4 % | −5.5 % | −43.0 % | −22.8 % | +1.6 % | **−50.0 %** | **+100.0 %** |
 
 ## Installation

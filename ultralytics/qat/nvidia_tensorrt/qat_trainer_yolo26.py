@@ -21,6 +21,8 @@ khớp target Jetson Orin Nano + TensorRT (PLAN_QAT.md mục 1.5).
 
 from __future__ import annotations
 
+import os
+
 import torch
 from pytorch_quantization import calib, quant_modules
 from pytorch_quantization import nn as quant_nn
@@ -32,7 +34,7 @@ from ultralytics.utils import DEFAULT_CFG, LOGGER, RANK, colorstr
 from ultralytics.utils.torch_utils import TORCH_2_4, is_parallel
 from ultralytics.utils.torch_utils import unwrap_model as de_parallel
 
-from .quant_ops_pruned_yolo26 import quant_module_change_pruned_yolo26
+from .quant_ops_pruned_yolo26 import CALIB, input_desc, quant_module_change_pruned_yolo26
 
 # =============================================================================
 # Calibration utilities (model-agnostic — giữ nguyên từ repo than chiếu)
@@ -83,7 +85,7 @@ def _verify_amax(model, device):
         LOGGER.warning(f"[QAT-Yolo26] Đã disable {fixed} quantizer thiếu _amax.")
 
 
-def cal_model(model, data_loader, device, num_batch=256):
+def cal_model(model, data_loader, device, num_batch=256, amax_method="entropy", percentile=99.99):
     """Calibrate quantization scale bằng entropy method (KL divergence)."""
 
     def collect_stats(model, data_loader, device, num_batch):
@@ -103,13 +105,15 @@ def cal_model(model, data_loader, device, num_batch=256):
                 continue
             if isinstance(module._calibrator, calib.MaxCalibrator):
                 module.load_calib_amax(strict=False)
+            elif kwargs.get("method") == "percentile":
+                module.load_calib_amax("percentile", percentile=kwargs["percentile"])
             else:
-                module.load_calib_amax(**kwargs)
+                module.load_calib_amax(kwargs["method"])
             if module._amax is not None:
                 module._amax = module._amax.to(device)
 
     collect_stats(model, data_loader, device, num_batch)
-    compute_amax(model, device, method="entropy")
+    compute_amax(model, device, method=amax_method, percentile=percentile)
     _verify_amax(model, device)
 
 
@@ -149,6 +153,9 @@ def _skip_detect_quantizers_yolo26(model):
     export cuối cùng cần cả hai FP32 nhất quán (one2many vẫn tồn tại trong graph dù không dùng lúc export, xem
     ``DetectPruned.forward``).
     """
+    if os.environ.get("QAT_DETECT_INT8") == "1":
+        LOGGER.info("[QAT-Yolo26] QAT_DETECT_INT8=1: DetectPruned stays quantized (INT8).")
+        return 0
     model_inner = de_parallel(model) if is_parallel(model) else model
     detect_idx = str(len(model_inner.model) - 1)
 
@@ -220,6 +227,10 @@ class QATTrainerYolo26(DetectionTrainer):
         overrides = dict(overrides or {})
         self.calib_batches = int(overrides.pop("calib_batches", 256))
         self.recalib_every = int(overrides.pop("recalib_every", 0))
+        # "max": amax theo giá trị lớn nhất; "histogram": tính amax bằng calib_amax (entropy | percentile | mse)
+        self.calib_method = str(overrides.pop("calib_method", "histogram"))
+        self.calib_amax = str(overrides.pop("calib_amax", "percentile"))
+        self.calib_percentile = float(overrides.pop("calib_percentile", 99.99))
         # QAT luôn chạy trên checkpoint đã pruned (PLAN_QAT.md mục 1) -> bắt buộc finetune=True
         # để DetectionTrainer.get_model() load DetectionModelPruned + maskbndict.
         overrides["finetune"] = True
@@ -251,6 +262,8 @@ class QATTrainerYolo26(DetectionTrainer):
            dùng nữa sau bước này).
         5. Skip quantizer cho Detect head + attention -> giữ FP32.
         """
+        CALIB["method"] = self.calib_method
+        quant_nn.QuantConv2d.set_default_quant_desc_input(input_desc())
         quant_modules.initialize()
         model = super().get_model(cfg=cfg, weights=weights, verbose=verbose, maskbndict=maskbndict)
         quant_module_change_pruned_yolo26(model)
@@ -266,13 +279,13 @@ class QATTrainerYolo26(DetectionTrainer):
                     f"[QAT-Yolo26] Calibrating trên train set ({calib_bs} batch, {self.calib_batches} batches) — entropy method",
                 )
             )
-            cal_model(model, calib_loader, self.device, num_batch=self.calib_batches)
+            cal_model(model, calib_loader, self.device, num_batch=self.calib_batches, amax_method=self.calib_amax, percentile=self.calib_percentile)
 
         _skip_detect_quantizers_yolo26(model)
         _skip_attention_quantizers_yolo26(model)
         return model
 
-    def _setup_train(self, world_size=None):
+    def _setup_train(self):
         """Gọi nguyên ``BaseTrainer._setup_train`` rồi chèn thêm phần QAT-specific.
 
         Khác repo than chiếu (reimplement toàn bộ dataloader/optimizer/EMA/freeze
@@ -285,7 +298,7 @@ class QATTrainerYolo26(DetectionTrainer):
         # QAT không dùng sparsity regularization (BaseTrainer._do_train đọc self.sr).
         self.sr = 0.0
 
-        super()._setup_train(world_size)
+        super()._setup_train()
 
         model_inner = de_parallel(self.model) if is_parallel(self.model) else self.model
         self._bn_hook_handles = _register_bn_freeze_hook(model_inner)
@@ -306,7 +319,7 @@ class QATTrainerYolo26(DetectionTrainer):
         self._bn_hook_handles = []
 
         model.eval()
-        cal_model(model, self.test_loader, self.device, num_batch=self.calib_batches)
+        cal_model(model, self.test_loader, self.device, num_batch=self.calib_batches, amax_method=self.calib_amax, percentile=self.calib_percentile)
         _skip_detect_quantizers_yolo26(model)
         _skip_attention_quantizers_yolo26(model)
 
