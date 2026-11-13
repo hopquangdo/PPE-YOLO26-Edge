@@ -1,0 +1,22 @@
+# nvinfer config of the PPE detector, for running the engine with deepstream-app / gst-launch by hand.
+# The edge service writes the same properties itself (app/services/edge/.../deepstream/nvinfer.py); keep both in sync.
+# DeepStream does not decode the output (network-type=100): the edge parser reads the raw tensor.
+[property]
+gpu-id=0
+net-scale-factor=0.0039215697906911373
+model-color-format=0
+model-engine-file=/work/runs/deploy/engines/A_int8.engine
+labelfile-path=labels.txt
+# batch-size = number of cameras of the node (engine profile 1..8)
+batch-size=4
+# 0 fp32, 1 int8, 2 fp16 (informative only, the engine is prebuilt)
+network-mode=1
+num-detected-classes=9
+interval=0
+gie-unique-id=1
+process-mode=1
+network-type=100
+output-tensor-meta=1
+maintain-aspect-ratio=1
+symmetric-padding=1
+cluster-mode=4
