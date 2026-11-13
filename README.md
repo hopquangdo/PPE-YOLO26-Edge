@@ -31,18 +31,18 @@
 
 The task is detecting 9 classes of personal protective equipment on construction sites: `person`, `helmet`, `no_helmet`, `vest`, `no_vest`, `gloves`, `no_gloves`, `boots`, `no_boots`. The data is pooled from one baseline source and four client sources.
 
+<p align="center">
+  <img src="assets/readme/pipeline.png" width="100%" alt="Compression pipeline">
+  <br>
+  <em>Compression pipeline: (a) two branches, (b) BatchNorm sparsity training, (c) global channel pruning, (d) accuracy recovery, (e) quantization and deployment.</em>
+</p>
+
 Two compression branches start from the SHO-tuned YOLO26n and are compared at a 50 % channel-pruning ratio:
 
 | Branch | Chain | INT8 model |
 |---|---|---|
 | A | sparsity training → prune → fine-tune → QAT | Prune-FT-QAT |
 | B | distillation from YOLO26s-SHO → sparsity training → prune → distillation → QAT | **Distill-Prune-KD-QAT** (proposed) |
-
-<p align="center">
-  <img src="assets/readme/pipeline.png" width="100%" alt="Compression pipeline">
-  <br>
-  <em>Compression pipeline: (a) two branches, (b) BatchNorm sparsity training, (c) global channel pruning, (d) accuracy recovery, (e) quantization and deployment.</em>
-</p>
 
 ## Main Results
 
