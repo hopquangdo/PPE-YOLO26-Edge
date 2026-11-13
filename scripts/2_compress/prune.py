@@ -13,6 +13,7 @@ New files:
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import re
 import sys
@@ -26,13 +27,13 @@ import yaml
 warnings.filterwarnings("ignore")
 
 FILE = Path(__file__).resolve()
-ROOT = FILE.parents[1]  # repo root (this file lives in scripts/)
+ROOT = FILE.parents[2]  # repo root (this file lives in scripts/<step>/)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))  # must run before the ultralytics imports below
 
 from ultralytics.nn.autobackend import AutoBackend
 from ultralytics.nn.modules import Concat, Conv
-from ultralytics.nn.modules.block import Bottleneck, C2PSA, C3k2
+from ultralytics.nn.modules.block import Bottleneck, C2PSA, C3k, C3k2
 from ultralytics.nn.modules.block_pruned import (
     C2PSAPruned,
     C3k2AttnPruned,
@@ -58,6 +59,20 @@ def parse_opt():
     parser.add_argument("--model-size", type=str, default="n", choices=list("nsmlx"))
     parser.add_argument("--prune-ratio", type=float, default=0.05)
     parser.add_argument("--save-dir", type=str, default=str(ROOT / "weights"))
+    parser.add_argument("--min-keep", type=int, default=8, help="keep at least this many channels in every pruned layer")
+    parser.add_argument("--min-keep-frac", type=float, default=0.1, help="... and at least this fraction of the layer")
+    parser.add_argument(
+        "--round-to",
+        type=int,
+        default=0,
+        help="round each layer's kept channels up to a multiple of K (8 = FP16 tile, 32 = INT8 tile); 0 = off",
+    )
+    parser.add_argument(
+        "--prune-head",
+        action="store_true",
+        help="also prune the Detect head; off by default because one2one_cv2/cv3 (the inference branch) are built as "
+        "copies of cv2/cv3 and would be cut with the one2many masks",
+    )
     return parser.parse_args()
 
 
@@ -104,22 +119,50 @@ def main(opt):
     if missing_ignore:
         print(f"INFO: {len(missing_ignore)} ignore-list entries not in model (harmless): {missing_ignore}")
     ignore_bn_set = {n for n in ignore_bn_set if n in bn_dict}
+    if not opt.prune_head:
+        detect_prefix = f"model.{len(model.model.model) - 1}."
+        ignore_bn_set |= {n for n in bn_dict if n.startswith(detect_prefix)}
+    # SPPF with shortcut adds its input back (y + x): the layer feeding it must keep all channels, otherwise
+    # SPPFPruned silently turns the residual off (add = cv1in == cv2out). build_ignore_bn_set only protects SPPF.cv2.
+    for i, layer in enumerate(model.model.model):
+        if type(layer).__name__ == "SPPF" and getattr(layer, "add", False) and layer.f == -1:
+            ignore_bn_set |= {n for n in (f"model.{i - 1}.cv2.bn", f"model.{i - 1}.bn") if n in bn_dict}
+    # A residual Bottleneck needs its input (the split of the enclosing C3k2/C3k cv1) unpruned. build_ignore_bn_set
+    # derives that parent by position, which misses Bottlenecks nested one level deeper (C3k2 attn: m.0 = Sequential(
+    # Bottleneck, PSABlock)) and points at a non-existent "model.22.m.cv1.bn". Walk up to the real enclosing block.
+    named = dict(model.model.named_modules())
+    for name, m in named.items():
+        if isinstance(m, Bottleneck) and m.add:
+            parts = name.split(".")
+            for j in range(len(parts) - 1, 0, -1):
+                anc = ".".join(parts[:j])
+                if isinstance(named.get(anc), (C3k2, C3k)) and f"{anc}.cv1.bn" in bn_dict:
+                    ignore_bn_set.add(f"{anc}.cv1.bn")
+                    break
 
     bn_dict = {k: v for k, v in bn_dict.items() if k not in ignore_bn_set}
 
-    # ---- Step 2–5: threshold -------------------------------------------------------
-    bn_weights = []
-    for module in bn_dict.values():
-        bn_weights.extend(module.weight.data.abs().clone().cpu().tolist())
-    sorted_bn = torch.sort(torch.tensor(bn_weights))[0]
-    highest_thre = min(m.weight.data.abs().clone().cpu().max() for m in bn_dict.values())
-    percent_limit = (sorted_bn == highest_thre).nonzero()[0, 0].item() / len(sorted_bn)
+    # ---- Step 2–5: global threshold + per-layer floor --------------------------------
+    # The old rule capped the global ratio at "the smallest per-layer max |gamma|", so a single layer whose gammas all
+    # collapsed to ~0 during sparsity training (model.8.m.0.cv2 in exp07) forced the threshold to 0 and the ratio to
+    # 13%. Instead the global threshold is applied as asked and every layer keeps a floor of its largest channels.
+    sorted_bn = torch.sort(torch.cat([m.weight.data.abs().cpu() for m in bn_dict.values()]))[0]
     thre = sorted_bn[int(len(sorted_bn) * prune_ratio)]
-    print(f"Pruning gamma should be < {colorstr(f'{highest_thre:.4f}')}, yours {colorstr(f'{thre:.4f}')}")
-    print(f"Max ratio < {colorstr(f'{percent_limit:.3f}')}, yours {colorstr(f'{prune_ratio:.3f}')}")
-    if prune_ratio > percent_limit:
-        prune_ratio = percent_limit
-        print(f"Ratio capped to {colorstr(f'{prune_ratio:.3f}')}")
+    print(f"Prune ratio {colorstr(f'{prune_ratio:.3f}')}, gamma threshold {colorstr(f'{thre:.4f}')}, "
+          f"floor max({opt.min_keep}, {opt.min_keep_frac:.0%}) channels per layer")  # fmt: skip
+
+    def layer_mask(name, gamma):
+        g = gamma.abs()
+        floor = min(g.numel(), max(opt.min_keep, math.ceil(opt.min_keep_frac * g.numel())))
+        keep = max(int(g.ge(thre).sum().item()), floor)
+        if opt.round_to > 0:
+            k = opt.round_to * (2 if name in chunk_bn_list else 1)  # chunked layers: each half stays a multiple of K
+            keep = min(math.ceil(keep / k) * k, g.numel())
+        elif name in chunk_bn_list and keep % 2 == 1:
+            keep = min(keep + 1, g.numel())  # chunked layers need an even channel count
+        mask = torch.zeros_like(g)
+        mask[g.topk(keep).indices] = 1.0
+        return mask
 
     # ---- Step 6: pruned yaml (module names already *Pruned) ------------------------
     with open(cfg_path, encoding="utf-8") as f:
@@ -139,18 +182,7 @@ def main(opt):
             remaining = origin
             mask = torch.ones(origin)
             if name not in ignore_bn_set:
-                # ge, not gt: at prune_ratio=0.0, thre == the global minimum gamma value
-                # in the model. A strict `gt` would exclude whichever channel happens to
-                # sit exactly at that minimum even when the caller asked to prune nothing.
-                mask = module.weight.data.abs().ge(thre).float()
-                if name in chunk_bn_list and mask.sum() % 2 == 1:
-                    flat = torch.sort(module.weight.data.abs().view(-1))[0]
-                    idx = torch.min(torch.nonzero(flat.gt(thre))).item()
-                    thre_ = flat[idx - 1] - 1e-6
-                    mask = module.weight.data.abs().gt(thre_).float()
-                assert mask.sum() > 0, f"bn {name} has no active channels"
-                module.weight.data.mul_(mask)
-                module.bias.data.mul_(mask)
+                mask = layer_mask(name, module.weight.data.cpu())
                 remaining = int(mask.sum().item())
             maskbndict[name] = mask
             print(f"|\t{name:<25}{'|':<10}{origin:<20}{'|':<10}{remaining:<20}|")
@@ -160,6 +192,10 @@ def main(opt):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     pruned_model = DetectionModelPruned(maskbndict=maskbndict, cfg=pruned_yaml, ch=3).to(device)
     pruned_model.eval()
+    org_named = dict(model.model.named_modules())
+    lost = [n for n, m in pruned_model.named_modules()
+            if hasattr(m, "add") and n in org_named and bool(getattr(org_named[n], "add", False)) != bool(m.add)]  # fmt: skip
+    assert not lost, f"pruning changed residual connections (add flag) of: {lost}"
 
     # ---- Step 9: weight transfer (shape-based, order-independent) -------------------
     current_to_prev = pruned_model.current_to_prev
@@ -198,6 +234,41 @@ def main(opt):
             raw = raw[-org_in_channels:]
         return raw
 
+    def _const_of(bn_name):
+        """Activation a pruned channel still emits: with gamma ~ 0 the BN outputs beta, so the channel is act(beta).
+
+        Dropping the channel without accounting for this constant shifts every downstream layer (exp06/07 lost all
+        accuracy right after pruning). The constant is folded into the next conv's BN running_mean / bias instead.
+        """
+        bn = org_modules[bn_name]
+        act = getattr(org_modules.get(bn_name.rsplit(".", 1)[0]), "act", nn.Identity())
+        with torch.no_grad():
+            return act(bn.bias.data.float().clone()) * (1 - maskbndict[bn_name].to(bn.bias.device))
+
+    def _build_in_const(curr_bn, org_in_channels):
+        """Per-input-channel constant from pruned channels, laid out exactly like ``_build_in_mask``."""
+        prev_bn = current_to_prev.get(curr_bn)
+        if prev_bn is None:
+            return None
+        names = prev_bn if isinstance(prev_bn, list) else [prev_bn]
+        raw = torch.cat([_const_of(_o2m(n)) for n in names], dim=0)
+        if raw.shape[0] < org_in_channels and org_in_channels % raw.shape[0] == 0:
+            raw = raw.repeat(org_in_channels // raw.shape[0])  # max-pool of a constant is the same constant
+        if raw.shape[0] > org_in_channels:
+            raw = raw[-org_in_channels:]
+        return raw
+
+    def _compensation(module_org, curr_bn, out_mask):
+        """Contribution of the removed (constant) inputs to each kept output channel (ignores zero-padding borders)."""
+        const = _build_in_const(curr_bn, module_org.weight.shape[1])
+        if const is None or not const.any():
+            return None
+        w = module_org.weight.data.float().sum(dim=(2, 3))  # (out, in)
+        if out_mask is not None:
+            w = w[out_mask]
+        return w.to(const.device) @ const
+
+    bn_shift = {}  # pruned BN name -> amount to subtract from running_mean
     for name, module_pruned in pruned_model.named_modules():
         if name.endswith(".dfl"):
             continue
@@ -212,6 +283,9 @@ def main(opt):
             module_pruned.weight.data.copy_(module_org.weight.data[:, in_mask, :, :])
             if module_org.bias is not None and module_pruned.bias is not None:
                 module_pruned.bias.data.copy_(module_org.bias.data)
+                comp = _compensation(module_org, name, None)
+                if comp is not None:
+                    module_pruned.bias.data += comp.to(module_pruned.bias)
             transferred["conv"].append(name)
             continue
 
@@ -236,6 +310,9 @@ def main(opt):
                     f"(curr_bn={curr_bn}, prev={current_to_prev.get(curr_bn)})"
                 )
                 w = module_org.weight.data[out_mask][:, in_mask]
+                comp = _compensation(module_org, curr_bn, out_mask)
+                if comp is not None:
+                    bn_shift[curr_bn] = comp
 
             assert w.shape == module_pruned.weight.shape, (
                 f"{name}: sliced {w.shape} != pruned {module_pruned.weight.shape}"
@@ -257,6 +334,11 @@ def main(opt):
             module_pruned.running_var.copy_(module_org.running_var[out_mask])
             transferred["bn"].append(name)
 
+    pruned_modules = dict(pruned_model.named_modules())
+    for bn_name, shift in bn_shift.items():
+        # BN(z + b) == BN'(z) with running_mean' = running_mean - b
+        pruned_modules[bn_name].running_mean.sub_(shift.to(pruned_modules[bn_name].running_mean))
+    print(f"Folded pruned-channel constants into {len(bn_shift)} BatchNorm layers")
     print(f"Transferred: {len(transferred['conv'])} Conv2d, {len(transferred['bn'])} BatchNorm2d")
     missing_bn = [n for n in maskbndict if n not in transferred["bn"] and n not in ignore_bn_set]
     if missing_bn:

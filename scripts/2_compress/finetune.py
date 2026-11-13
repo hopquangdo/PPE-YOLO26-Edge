@@ -4,7 +4,7 @@ Alternative to distill.py as the recovery-training step after prune.py — plain
 supervised fine-tuning, no teacher.
 
 Example:
-    python scripts/finetune.py --weights runs/prune/yolo26_pruned.pt \
+    python scripts/2_compress/finetune.py --weights runs/prune/yolo26_pruned.pt \
         --data coco128.yaml --epochs 100
 """
 
@@ -14,7 +14,7 @@ import argparse
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]  # repo root (this file lives in scripts/)
+ROOT = Path(__file__).resolve().parents[2]  # repo root (this file lives in scripts/<step>/)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -33,6 +33,10 @@ def parse_opt():
     parser.add_argument("--patience", type=int, default=50)
     parser.add_argument("--project", type=str, default="runs/detect")
     parser.add_argument("--name", type=str, default="finetune-yolo26-pruned")
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--exist-ok", action="store_true", help="reuse project/name instead of adding a suffix")
     return parser.parse_args()
 
 
@@ -43,6 +47,7 @@ def main(opt):
         epochs=opt.epochs,
         finetune=True,
         optimizer="AdamW",
+        warmup_bias_lr=0.0,  # default 0.1 = 100x lr0 on biases during warmup, which wrecks an already trained head
         lr0=opt.lr0,
         momentum=opt.momentum,
         patience=opt.patience,
@@ -50,6 +55,10 @@ def main(opt):
         imgsz=opt.imgsz,
         project=opt.project,
         name=opt.name,
+        workers=opt.workers,
+        device=opt.device,
+        seed=opt.seed,
+        exist_ok=opt.exist_ok,
     )
 
 

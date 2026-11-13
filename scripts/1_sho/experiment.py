@@ -11,7 +11,7 @@ To keep the GPU busy, the candidates of each SHO phase (independent of each othe
 processes (``--parallel``); the optimizer's random stream and results are identical to sequential evaluation.
 
 Example:
-    python scripts/sho_experiment.py --model weights/yolo26n.pt --data dataset/ppe-custom.yaml \
+    python scripts/1_sho/experiment.py --model weights/yolo26n.pt --data dataset/ppe-custom.yaml \
         --pop 10 --gmax 5 --parallel 5 --out runs/exp01
 """
 
@@ -32,12 +32,13 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from optimization.sho import sho
-from scripts.sho_search import SEARCH_SPACE as FULL_SPACE
+from ultralytics.engine.sho.sho import sho
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from search import SEARCH_SPACE as FULL_SPACE  # sibling scripts/1_sho/search.py
 from ultralytics import YOLO
 
 GPU_FIELDS = "timestamp,utilization.gpu,utilization.memory,memory.used,memory.total,temperature.gpu,power.draw"
@@ -188,18 +189,18 @@ def snapshot(opt, out: Path) -> None:
     stats = {"names": cfg["names"]}
     for split in ("train", "val", "test"):
         if cfg.get(split):
-            img_dir = Path(cfg[split])
-            lbl_dir = Path(str(img_dir).replace("images", "labels"))
+            dirs = [Path(d) for d in (cfg[split] if isinstance(cfg[split], list) else [cfg[split]])]  # one dir or several
             counts = np.zeros(len(cfg["names"]), dtype=int)
-            for f in lbl_dir.glob("*.txt"):
-                for line in f.read_text().splitlines():
-                    if line.strip():
-                        counts[int(line.split()[0])] += 1
-            stats[split] = {
-                "images": sum(1 for _ in img_dir.glob("*")),
-                "label_files": sum(1 for _ in lbl_dir.glob("*.txt")),
-                "instances_per_class": counts.tolist(),
-            }
+            n_img = n_lbl = 0
+            for img_dir in dirs:
+                lbl_dir = Path(str(img_dir).replace("images", "labels"))
+                n_img += sum(1 for _ in img_dir.glob("*"))
+                for f in lbl_dir.glob("*.txt"):
+                    n_lbl += 1
+                    for line in f.read_text().splitlines():
+                        if line.strip():
+                            counts[int(line.split()[0])] += 1
+            stats[split] = {"images": n_img, "label_files": n_lbl, "instances_per_class": counts.tolist()}
     write_json(out / "dataset.json", stats)
 
 

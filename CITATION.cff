@@ -1,26 +1,91 @@
-# This CITATION.cff file was generated with https://bit.ly/cffinit
-
 cff-version: 1.2.0
-title: Ultralytics YOLO
 message: >-
-  If you use this software, please cite it using the
-  metadata from this file.
+  If you use this code, please cite the thesis below. If you use the
+  pruning + QAT edge-deployment method, please also cite the CIB 2026 paper.
+title: "PPE-YOLO26-Edge: Model Compression and Multi-Stream Inference for Real-Time PPE Detection"
 type: software
 authors:
-  - given-names: Glenn
-    family-names: Jocher
-    affiliation: Ultralytics
-    orcid: "https://orcid.org/0000-0001-5950-6979"
-  - family-names: Qiu
-    given-names: Jing
-    affiliation: Ultralytics
-    orcid: "https://orcid.org/0000-0003-3783-7069"
-  - given-names: Ayush
-    family-names: Chaurasia
-    affiliation: Ultralytics
-    orcid: "https://orcid.org/0000-0002-7603-6750"
-repository-code: "https://github.com/ultralytics/ultralytics"
-url: "https://ultralytics.com"
+  - given-names: Hop Quang
+    family-names: Do
+    affiliation: Hanoi University of Civil Engineering
+repository-code: "https://github.com/hopquangdo/PPE-YOLO26-Edge"
 license: AGPL-3.0
-version: 8.0.0
-date-released: "2023-01-10"
+date-released: "2026-11-25"
+keywords:
+  - PPE detection
+  - YOLO26
+  - structured pruning
+  - knowledge distillation
+  - quantization-aware training
+  - TensorRT
+  - edge AI
+
+preferred-citation:
+  type: thesis
+  thesis-type: "Bachelor's thesis"
+  title: "Real-Time Personal Protective Equipment Detection: Model Compression and Multi-Stream Inference on EdgeAI"
+  authors:
+    - given-names: Hop Quang
+      family-names: Do
+  institution:
+    name: Hanoi University of Civil Engineering
+    city: Hanoi
+    country: VN
+  department: Faculty of Information Technology
+  year: 2026
+  month: 11
+  notes: "Supervisor: Dr. Thang Nam Hoang"
+
+references:
+  - type: conference-paper
+    title: "Edge AI for Real-Time Recyclable Waste Sorting in Viet Nam: A Practical Approach for Smart and Sustainable Cities"
+    authors:
+      - given-names: Tam Thanh
+        family-names: Luong
+        affiliation: Hanoi University of Natural Resources and Environment
+      - given-names: Hop Quang
+        family-names: Do
+        affiliation: Hanoi University of Civil Engineering
+      - given-names: Anh Tien
+        family-names: Nguyen
+        affiliation: Hanoi University of Civil Engineering
+      - given-names: Khanh Bao
+        family-names: Trinh
+        affiliation: Hanoi University of Civil Engineering
+      - given-names: Dat Quoc
+        family-names: Trieu
+        affiliation: Hanoi University of Civil Engineering
+      - given-names: Giang Minh
+        family-names: Hoang
+        affiliation: Hanoi University of Civil Engineering
+      - given-names: Thang Nam
+        family-names: Hoang
+        affiliation: Hanoi University of Civil Engineering
+    collection-title: CIB Conferences
+    volume: 2
+    issue: 1
+    number: 48
+    year: 2026
+    doi: 10.7771/3067-4883.2206
+    url: "https://docs.lib.purdue.edu/cib-conferences/vol2/iss1/48/"
+
+  - type: software
+    title: Ultralytics YOLO
+    authors:
+      - given-names: Glenn
+        family-names: Jocher
+        affiliation: Ultralytics
+        orcid: "https://orcid.org/0000-0001-5950-6979"
+      - given-names: Jing
+        family-names: Qiu
+        affiliation: Ultralytics
+        orcid: "https://orcid.org/0000-0003-3783-7069"
+      - given-names: Ayush
+        family-names: Chaurasia
+        affiliation: Ultralytics
+        orcid: "https://orcid.org/0000-0002-7603-6750"
+    repository-code: "https://github.com/ultralytics/ultralytics"
+    url: "https://ultralytics.com"
+    license: AGPL-3.0
+    version: 8.0.0
+    date-released: "2023-01-10"

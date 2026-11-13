@@ -7,12 +7,12 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from optimization.objective import build_yolo_objective
-from optimization.sho import sho
+from ultralytics.engine.sho.objective import build_yolo_objective
+from ultralytics.engine.sho.sho import sho
 from ultralytics import YOLO
 
 SEARCH_SPACE = {

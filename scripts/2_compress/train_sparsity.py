@@ -6,7 +6,7 @@ Run before prune.py.
   sr acts directly on gradient magnitude — typical range: 1e-3 .. 1e-1.
 
 Example:
-    python scripts/train_sparsity.py
+    python scripts/2_compress/train_sparsity.py
 """
 
 import argparse
@@ -16,7 +16,7 @@ from pathlib import Path
 import torch
 import torch.nn as nn
 
-ROOT = Path(__file__).resolve().parents[1]  # repo root (this file lives in scripts/)
+ROOT = Path(__file__).resolve().parents[2]  # repo root (this file lives in scripts/<step>/)
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
@@ -74,10 +74,20 @@ def parse_opt():
     parser.add_argument("--sr", type=float, default=1e-2, help="BN-gamma L1 strength")
     parser.add_argument("--project", type=str, default="runs/detect")
     parser.add_argument("--name", type=str, default="train-sparsity")
+    parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--device", default=None)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--exist-ok", action="store_true", help="reuse project/name instead of adding a suffix")
     return parser.parse_args()
 
 
 def main(opt):
+    last = Path(opt.project) / opt.name / "weights" / "last.pt"
+    if opt.exist_ok and last.exists() and torch.load(last, map_location="cpu", weights_only=False).get("epoch", -1) != -1:
+        model = YOLO(last)  # interrupted run: continue from the last epoch with the saved arguments
+        model.add_callback("on_train_epoch_end", _bn_gamma_stats)
+        model.train(resume=True)
+        return
     model = YOLO(opt.weights)
     model.add_callback("on_train_epoch_end", _bn_gamma_stats)
     model.train(
@@ -89,6 +99,10 @@ def main(opt):
         imgsz=opt.imgsz,
         project=opt.project,
         name=opt.name,
+        workers=opt.workers,
+        device=opt.device,
+        seed=opt.seed,
+        exist_ok=opt.exist_ok,
     )
 
 

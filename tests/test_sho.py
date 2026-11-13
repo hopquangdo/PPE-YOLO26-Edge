@@ -1,7 +1,7 @@
 import numpy as np
 
-from optimization.objective import build_yolo_objective
-from optimization.sho import levy, sho
+from ultralytics.engine.sho.objective import build_yolo_objective
+from ultralytics.engine.sho.sho import levy, sho
 
 
 def test_sho_minimizes_sphere():
