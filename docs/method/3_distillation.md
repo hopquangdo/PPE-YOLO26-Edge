@@ -27,7 +27,7 @@ L     = L_det + dis · B · L_KD                         dis = 0.14, B = batch s
 
 | File | Role |
 |---|---|
-| `scripts/run/run_distill.sh` | Entry point: `bash scripts/run/run_distill.sh <teacher.pt> <student.pt> [seed ...]`. |
+| `scripts/run/run_distill.py` | Entry point: `python scripts/run/run_distill.py <teacher.pt> <student.pt> [--seeds 0 1 2] [--dis 0]`. |
 | `scripts/2_compress/distill.py` | Distillation script with the thesis hyperparameters built in; writes `weights/best_clean.pt`. |
 | `ultralytics/models/yolo/detect/distill_trainer.py` | `DistillTrainer`: frozen teacher, projectors, adds the KD term to the detection loss. |
 | `ultralytics/utils/distill_methods.py` | The loss (`ckd_b_loss`), projectors and `strip_distill()`. |
@@ -55,10 +55,10 @@ When the student checkpoint contains `maskbndict`, `distill.py` sets `finetune=T
 
 ```bash
 # full YOLO26n, three seeds
-bash scripts/run/run_distill.sh <yolo26s_sho>.pt weights/yolo26n.pt 0 1 2
+python scripts/run/run_distill.py <yolo26s_sho>.pt weights/yolo26n.pt --seeds 0 1 2
 
 # recover a pruned checkpoint
-bash scripts/run/run_distill.sh <yolo26s_sho>.pt <prune>/p50/yolo26_pruned.pt 0
+python scripts/run/run_distill.py <yolo26s_sho>.pt <prune>/p50/yolo26_pruned.pt --seeds 0
 ```
 
 Optional environment variables: `DATA` (default `dataset/ppe9/ppe-all.yaml`), `DEVICE`, `PROJECT` (default `runs/distill`), `WORKERS`. Output: `runs/distill/kd-<student>-s<seed>/weights/best_clean.pt` (projectors removed, `maskbndict` kept for pruned students, ready for evaluation, QAT or export).

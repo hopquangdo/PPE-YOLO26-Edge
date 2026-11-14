@@ -4,7 +4,7 @@ QAT checkpoints do NOT go through here: use scripts/3_quantize/tie_qat_scales.py
 
     python scripts/6_deploy/export_onnx.py --weights weights/ppe9/baseline.pt --out runs/deploy/onnx/base_fp16.onnx
 
-The ONNX has input "images" with a dynamic batch, so build_engine.sh can make one engine for 1 to 8 cameras.
+The ONNX has input "images" with a dynamic batch, so build_engine.py can make one engine for batch 1 to 16.
 """
 
 from __future__ import annotations

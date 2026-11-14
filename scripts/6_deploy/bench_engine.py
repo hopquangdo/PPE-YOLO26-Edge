@@ -1,11 +1,11 @@
 """Latency of TensorRT engines with trtexec: GPU compute time (median, p95, p99) and throughput per batch size.
 
     python scripts/6_deploy/bench_engine.py runs/deploy/engines/A_int8.engine runs/deploy/engines/base_fp16.engine \\
-        --batches 1 4 8 --out runs/deploy/bench_r1.jsonl
+        --batches 1 2 4 8 16 --out runs/deploy/bench_r1.jsonl
 
 Same protocol as the report: no host<->device copies, spin wait, CUDA graph, 500 ms warm-up, at least 8 s and 100 runs
 per point. Prints and appends one JSON line per (engine, batch); FPS = batch * 1000 / median.
-To measure as on a Jetson Orin Nano from a desktop GPU, run it under jetson_like.sh.
+To measure as on a Jetson Orin Nano from a desktop GPU, run it under edge_emu.py.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ def bench(trtexec: str, engine: Path, batch: int, imgsz: int, duration: int, gra
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("engines", nargs="+", type=Path)
-    p.add_argument("--batches", nargs="+", type=int, default=[1, 4, 8])
+    p.add_argument("--batches", nargs="+", type=int, default=[1, 2, 4, 8, 16])
     p.add_argument("--imgsz", type=int, default=960)
     p.add_argument("--duration", type=int, default=8)
     p.add_argument("--no-cuda-graph", action="store_true")
