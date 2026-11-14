@@ -42,7 +42,7 @@ ft() {  # ratio
 }
 kd() {  # ratio
   [ -f $A/summary/n-kdB-distill-p$1.csv ] && return
-  .venv/bin/python scripts/2_compress/distill.py --teacher $TEACHER --student-checkpoint $S/p$1/yolo26_pruned.pt --data dataset/ppe9/ppe-all.yaml --epochs 100 --lr0 0.0003 --lambda-cwd 2 --patience 30 --batch 8 --imgsz 960 --workers 2 --device 0 --seed 0 --project $K --name n-kdB-distill-p$1 --exist-ok > $K/logs/n-kdB-distill-p$1.log 2>&1
+  .venv/bin/python scripts/2_compress/distill.py --teacher $TEACHER --student-checkpoint $S/p$1/yolo26_pruned.pt --data dataset/ppe9/ppe-all.yaml --epochs 100 --imgsz 960 --workers 2 --device 0 --seed 0 --project $K --name n-kdB-distill-p$1 --exist-ok > $K/logs/n-kdB-distill-p$1.log 2>&1
   evalm n-kdB-distill-p$1 $K/n-kdB-distill-p$1/weights/best.pt
   echo "DONE kd p$1 $(date -Is)"
 }

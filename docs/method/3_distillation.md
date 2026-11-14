@@ -1,96 +1,83 @@
 # 3. Accuracy Recovery: Fine-Tuning and Knowledge Distillation
 
-> Retrains the pruned model to recover accuracy, either by plain fine-tuning or by distillation from the frozen YOLO26s-SHO teacher. Branch B also distills the full YOLO26n-SHO once before sparsity training.
+> Trains a YOLO26n student against the frozen YOLO26s-SHO teacher with the project's distillation method ("bản B": CrossKD + PKD + two-branch agreement weight). The same script distills the full YOLO26n and recovers pruned checkpoints.
 
 ## Why
 
-Pruning at 50 % drops test mAP50 to 0.012 in branch A and 0.585 in branch B, so the model must be retrained. Distillation adds a training signal from a stronger teacher at no inference cost: all distillation modules are removed when the checkpoint is saved. Both recovery methods use the same batch size, epochs, learning rate and early stopping, so the only difference is the distillation terms in the loss.
+Distillation adds a training signal from a stronger teacher at no inference cost: every distillation module is removed after training, so the deployed model has the same parameters, GFLOPs and latency as a plain YOLO26n. After pruning, it also recovers the accuracy lost when channels are removed.
 
 ## How it works
 
-Teacher YOLO26s-SHO and student YOLO26n-SHO belong to the same family, so their neck outputs P3, P4, P5 (layers 16, 19, 22) have the same spatial size and differ only in channel count.
-
-The loss used in the thesis (`kd_method="cwd_kd"`) is
+Teacher YOLO26s-SHO and student YOLO26n belong to the same family, so their neck outputs P3, P4, P5 (layers 16, 19, 22) have the same spatial size and differ only in channel count (64/128/256 vs 128/256/512; fewer for pruned students).
 
 ```
-L = L_det + λ_cwd · L_CWD(P3, P4, P5) + α_e · (L_cls-KD + L_reg-KD)
+F′s   = Proj_P(Fs)                                    Conv1×1 → ReLU → Conv1×1 per level, training only
+L_PKD = ½ · MSE(norm(F′s), norm(Ft))                  per-image, per-channel normalization ≈ 1 − Pearson r
+(ẑ, d̂) = H_t^o2m(F′s)                                 student features through the frozen teacher head (cross-head)
+w     = (p_m + p_o)/2 · (1 − |p_m − p_o|)             agreement of the teacher's one2many and one2one branches
+L_KD  = Σ_P L_PKD + Σ w·QFL(ẑ, σ(z_t)) / (Σw·C) + 4 · Σ w·|d̂ − d_t| / (Σw·4)
+L     = L_det + dis · B · L_KD                         dis = 0.14, B = batch size
 ```
 
-- **CWD (channel-wise distillation)** on P3, P4, P5 with temperature `T = 4`. Each level has an adapter, a 1×1 conv plus BN, that maps student channels to teacher channels.
-- **Output distillation** for the DFL-free YOLO26 head: KL divergence on class distributions, plus SmoothL1 and GIoU on boxes.
-- **`α_e` follows a cosine schedule**, so the student relies more on ground truth near the end of training.
-
-**Pre-distillation (branch B only).** Before sparsity training, the full YOLO26n-SHO is distilled from YOLO26s-SHO with the same loss. A full-width student absorbs more from the teacher, and every later step starts from a better model.
-
-**Fine-tuning** is plain training of the pruned model with a small learning rate.
+- **PKD** (Pearson correlation distillation, NeurIPS 2022) compares normalized features, so the student matches the teacher's spatial pattern instead of its magnitude.
+- **Cross-head** (CrossKD, CVPR 2024): the projected student features go through the frozen teacher head and are compared with the teacher's own predictions (QFL for classes, L1 on the four box distances because YOLO26 has no DFL). The KD gradient reaches the student's backbone and neck through the teacher head; the student head learns only from ground truth.
+- **Two-branch agreement weight `w`** (new, specific to dual-assignment NMS-free heads): high where both teacher branches fire (the anchor used at inference), low on neighbouring anchors where only one2many fires, near zero on background. It carries the whole gain over the Ultralytics built-in KD (+0.0045 mAP50-95, 5/5 seeds on the earlier dataset; +0.0006 without it).
 
 ## Implementation
 
 | File | Role |
 |---|---|
-| `scripts/2_compress/finetune.py` | Fine-tuning of a pruned checkpoint. |
-| `scripts/2_compress/distill.py` | Distillation entry point (`--teacher`, `--student-checkpoint`, `--lambda-cwd`, `--kd-method`). |
-| `ultralytics/models/yolo/detect/distill_trainer.py` | `DistillTrainer`: frozen teacher, adapters, KD losses. |
-| `ultralytics/nn/distill_adapters.py` | `build_adapters()`: probes channel counts with a dummy forward pass. |
-| `ultralytics/utils/distill_utils.py` | CWD and output-KD losses. |
-| `ultralytics/utils/distill_methods.py` | Alternative methods `builtin` and `ckd_b`, plus `strip_distill()`. |
-| `tests/test_distill_ban_b.py` | CPU tests for `ckd_b` and `builtin`. |
+| `scripts/run/run_distill.sh` | Entry point: `bash scripts/run/run_distill.sh <teacher.pt> <student.pt> [seed ...]`. |
+| `scripts/2_compress/distill.py` | Distillation script with the thesis hyperparameters built in; writes `weights/best_clean.pt`. |
+| `ultralytics/models/yolo/detect/distill_trainer.py` | `DistillTrainer`: frozen teacher, projectors, adds the KD term to the detection loss. |
+| `ultralytics/utils/distill_methods.py` | The loss (`ckd_b_loss`), projectors and `strip_distill()`. |
+| `ultralytics/utils/distill_utils.py` | Forward hooks that capture the neck features. |
+| `tests/test_distill.py` | CPU tests: projector shapes, gradient flow, agreement weight, checkpoint stripping. |
 
-When the student checkpoint contains `maskbndict`, the trainer rebuilds the pruned architecture before attaching the adapters. Adapters are dropped when saving, so the deployed model is a plain (pruned) YOLO26n.
-
-### Alternative method `ckd_b`
-
-`kd_method="ckd_b"` implements CrossKD, PKD and a two-head agreement weight. The student's features go through a projector and the frozen teacher head, and are compared with the teacher's own predictions.
-
-```
-F′s  = Proj(Fs)                                  Conv1×1 → ReLU → Conv1×1, training only
-L_PKD = ½ · MSE(norm(F′s), norm(Ft))             per-image, per-channel normalization
-w    = (p_m + p_o)/2 · (1 − |p_m − p_o|)         agreement of one2many and one2one teacher heads
-L    = L_task + dis · B · Σ_P (L_PKD + L_cross-head)    dis = 0.14
-```
-
-On the final data (test mAP50-95, 100 epochs, seed 0), `ckd_b` gives 0.2968, against 0.2945 for `builtin` and 0.2877 without KD. **The thesis results use `cwd_kd`, not `ckd_b`.** Call `strip_distill()` on a `ckd_b` checkpoint before QAT or export.
+When the student checkpoint contains `maskbndict`, `distill.py` sets `finetune=True` so the trainer rebuilds the pruned architecture; otherwise the student is trained as a normal YOLO26n. Distillation cannot change channel counts: rounding channels (`prune.py --round-to`) happens at prune time.
 
 ## Configuration used
 
-| Setting | Fine-tuning | Distillation (recovery) | Pre-distillation (B) |
-|---|---|---|---|
-| Initialization | pruned model | pruned model | YOLO26n-SHO |
-| Optimizer, `lr0` | AdamW, 3e-4 | AdamW, 3e-4 | AdamW, see note |
-| Epochs, patience | 100, 30 | 100, 30 | 100, 30 |
-| Batch, image size | 8, 960 | 8, 960 | see note, 960 |
-| `warmup_bias_lr` | 0 | 0 | 0 |
-| `λ_cwd`, `T` | — | 2, 4 | 2, 4 |
+| Setting | Value |
+|---|---|
+| Teacher | YOLO26s-SHO (`yolo26s_sho_best.pt`), frozen |
+| Student | `yolo26n.pt` (COCO) for the full model, or a pruned checkpoint |
+| `dis` | 0.14 |
+| Epochs, batch, image size | 100, 16, 960 |
+| Optimizer | AdamW, `lr0` 1.574e-3, `lrf` 0.1412, momentum 0.8464, weight decay 7.62e-5 (SHO for YOLO26n) |
+| Warmup | 4.02 epochs, momentum 0.552, bias lr 0.1 |
+| Loss gains | box 7.5, cls 0.5, dfl 1.5 (L1 on box distances for YOLO26) |
+| Patience, close_mosaic | 30, 10 |
 
-Note: for pre-distillation, the thesis hyperparameter table gives `lr0` 1.57e-3 and batch 16, while Section 4.4 gives `lr0` 3e-4 and batch 4. Check the training log of `yolo26n_sho_kdB_s1.pt` before reproducing.
+`--hp-from <ckpt>` reads the training hyperparameters from another checkpoint's `train_args` instead.
 
 ## Usage
 
 ```bash
-python scripts/2_compress/distill.py --teacher <yolo26s_sho>.pt \
-    --student-checkpoint <prune>/p50/yolo26_pruned.pt --data dataset/ppe9/ppe-all.yaml \
-    --epochs 100 --lr0 0.0003 --lambda-cwd 2 --patience 30 --batch 8 --imgsz 960 --seed 0
+# full YOLO26n, three seeds
+bash scripts/run/run_distill.sh <yolo26s_sho>.pt weights/yolo26n.pt 0 1 2
 
-python scripts/2_compress/finetune.py --weights <prune>/p50/yolo26_pruned.pt \
-    --data dataset/ppe9/ppe-all.yaml --epochs 100 --lr0 0.0003 --patience 30 --batch 8 --imgsz 960 --seed 0
+# recover a pruned checkpoint
+bash scripts/run/run_distill.sh <yolo26s_sho>.pt <prune>/p50/yolo26_pruned.pt 0
 ```
+
+Optional environment variables: `DATA` (default `dataset/ppe9/ppe-all.yaml`), `DEVICE`, `PROJECT` (default `runs/distill`), `WORKERS`. Output: `runs/distill/kd-<student>-s<seed>/weights/best_clean.pt` (projectors removed, `maskbndict` kept for pruned students, ready for evaluation, QAT or export).
 
 ## Results
 
-Test mAP50 / mAP50-95 at 50 % pruning:
+Test set of `ppe-all.yaml` (924 images), mAP50-95:
 
-| Recovery | Branch A | Branch B |
+| Model | Without KD | With KD |
 |---|---|---|
-| Fine-tuning | 0.610 / 0.353 | 0.611 / 0.349 |
-| **Distillation** | **0.618 / 0.354** | **0.617 / 0.352** |
+| YOLO26n (3 seeds) | 0.3671 ± 0.0075 | **0.3810 ± 0.0008** |
+| Pruned 50 %, 1.43 M params (3 seeds) | 0.3304 (right after pruning) | **0.3517 ± 0.0034** |
+| Pruned 30 %, 1.96 M params (1 seed) | 0.3311 (right after pruning) | **0.3777** |
 
-Pre-distillation keeps the full model at 0.637 / 0.381, against 0.639 / 0.375 for YOLO26n-SHO, so mAP50-95 rises. Its main effect shows later: branch B does not collapse at pruning time, and after QAT it ends 0.015 mAP50 higher than branch A (0.601 vs 0.586). See [4. Quantization](4_quantization.md).
+Teacher YOLO26s-SHO: 0.4089. KD wins on all 3 seeds for the full model and cuts the seed-to-seed spread by about 9×; the gain grows with the IoU threshold (mAP50 +1.7 %, mAP75 +5.0 %).
 
 ## Pitfalls
 
-- **`warmup_bias_lr` must be 0.** The Ultralytics default of 0.1 is about 300× `lr0` when fine-tuning, and it wrecked the trained head within a few hundred steps. This applies to every recovery and QAT run.
-- **`λ_cwd = 50` diverges.** That value, recommended by the CWD paper, makes the distillation term tens of times larger than the detection loss on YOLO26. Values from 1 to 5 keep the terms on the same scale.
-- **Adapters on the wrong device.** Adapters were built on CPU while the teacher was on GPU, which failed at the first forward pass. `build_adapters()` now runs its probe on each model's own device.
-- **GIoU overflows in FP16.** At 1280 px, box areas reach about 1.6·10⁶ px², above the FP16 maximum of 65,504, and with AMP the whole loss became NaN. The regression term is computed in FP32.
-- **Full-width students.** The trainer first assumed every student was pruned and looked for `maskbndict`, which broke pre-distillation in branch B. Pruned mode is now enabled only when the checkpoint has a mask.
-- **Known issue in `cwd_kd`.** `task_loss` is a 3-element vector (box, cls, l1) already scaled by batch size, so adding the KD term to it counts KD three times when the trainer sums the vector, and KD is not scaled by batch size. Fixing it changes the scale of the chosen `λ_cwd`, so it is left as is to keep the thesis results reproducible.
+- **Pruned students restart from a re-initialized head bias.** With `finetune=True` the trainer calls `bias_init()` on the head, so mAP drops to about 0 in the first epochs and recovers by about epoch 25. Train the full 100 epochs.
+- **Checkpoints keep feature hooks.** `best.pt` still carries the hooks that capture P3/P4/P5 and the projectors; always use `best_clean.pt` (written by `distill.py`, or call `strip_distill()`).
+- **QAT needs `maskbndict`.** The trainer does not save it; `strip_distill(..., pruned_ckpt=...)` copies it back from the pruned checkpoint.
+- **Old methods were removed.** `kd_method` other than `ckd_b`, `lambda_cwd`, `kd_temperature` and `kd_alpha_max_epoch` now raise an error instead of silently training something else.
