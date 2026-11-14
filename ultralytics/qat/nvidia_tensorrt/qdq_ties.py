@@ -1,14 +1,27 @@
-"""Gives the quantizers that touch the same tensor one scale, so TensorRT does not have to convert between INT8 and FP16.
+"""Ties the scales of quantizers that read the same tensor, so the TensorRT INT8 engine has no extra re-quantization.
 
-TensorRT builds an INT8 engine from the Q/DQ nodes of a QAT model exactly as they are placed. A tensor that is quantized
-twice with two different scales (a split part that goes both to a concat and into a bottleneck's first conv; the inputs of a
-concat and the input of the conv that reads its result; a max-pool's input and its output) costs a re-quantization at every
-such place, which shows up as extra Reformat and Pointwise layers in the engine and eats the speed INT8 should bring (NVIDIA:
-yolo_deepstream/yolov7_qat/doc/Guidance_of_QAT_performance_optimization.md).
+TensorRT builds the INT8 engine from the Q/DQ nodes of a QAT model exactly as they are placed [3]. A tensor quantized
+twice with two different scales costs a re-quantization at each such place: extra Reformat and Pointwise layers that
+eat the speed INT8 should bring [4]. Typical cases in YOLO26: a split half that feeds both a concat and a bottleneck's
+first conv, the inputs of a concat and the conv reading it, and the input and output of a max-pool or upsample.
 
-Which quantizers belong together is found by running the model once and following the tensors: a quantizer whose input is
-(a view of) the output of another one, the quantizers around a concat, and those around a split, max-pool or upsample. The scale
-(``_amax``) of every group is then set to the largest in it, so what was quantized once is not quantized again differently.
+Groups are found by running the model once and following the tensors (``find_scale_groups``); every group then takes
+the largest ``_amax`` (the calibrated range of [2]) in it. Pipeline position: QAT or PTQ checkpoint ->
+``apply_scale_ties`` (this module) -> Q/DQ ONNX -> TensorRT engine.
+
+    from ultralytics.qat.nvidia_tensorrt.qdq_ties import apply_scale_ties
+    n_groups = apply_scale_ties(model, imgsz=960)   # called by scripts/3_quantize/tie_qat_scales.py
+
+Needs CUDA and NVIDIA ``pytorch-quantization``.
+
+References:
+    [1] B. Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only
+        Inference", CVPR 2018. arXiv:1712.05877
+    [2] H. Wu, P. Judd, X. Zhang, M. Isaev, P. Micikevicius, "Integer Quantization for Deep Learning Inference:
+        Principles and Empirical Evaluation", arXiv:2004.09602, 2020.
+    [3] NVIDIA, "TensorRT Developer Guide", section "Explicit Quantization" (Q/DQ placement).
+    [4] NVIDIA, yolo_deepstream, yolov7_qat/doc/Guidance_of_QAT_performance_optimization.md.
+        https://github.com/NVIDIA-AI-IOT/yolo_deepstream
 """
 
 from __future__ import annotations

@@ -1,14 +1,20 @@
-"""
-YOLO26 structured channel pruning.
+"""Structured channel pruning of a sparsity-trained YOLO26 by a global BatchNorm-gamma threshold [1].
 
-Uses dedicated *Pruned module classes* (see ``yolo26-pruned.yaml``) and
-``DetectionModelPruned``, mirroring the YOLOv8 flow in ``prune.py``.
+Channels whose |gamma| is below the global threshold set by ``--prune-ratio`` are removed; every layer keeps at least
+``--min-keep`` channels and ``--min-keep-frac`` of its width. With ``--round-to K`` the kept count is rounded up to a
+multiple of K (8 = FP16 tile, 32 = INT8 tile), each half of a split layer on its own, so the engine has no padded
+tiles. The result is a smaller model built from the *Pruned module classes (yolo26-pruned.yaml,
+``DetectionModelPruned``) with the surviving weights copied in, saved with its ``maskbndict`` as
+``<save-dir>/yolo26_pruned.pt``. The Detect head is not pruned unless ``--prune-head``.
 
-New files:
-  ultralytics/nn/modules/block_pruned.py
-  ultralytics/nn/modules/head_pruned.py
-  ultralytics/nn/tasks_pruned.py
-  ultralytics/cfg/models/26/yolo26-pruned.yaml
+Pipeline position: train_sparsity.py -> prune (this script) -> check_prune.py -> distill.py or finetune.py.
+
+    python scripts/2_compress/prune.py --weights runs/.../n-sparsity/weights/last.pt --model-size n \
+        --prune-ratio 0.5 --round-to 32 --save-dir runs/.../prune/p50
+
+References:
+    [1] Z. Liu et al., "Learning Efficient Convolutional Networks through Network Slimming", ICCV 2017.
+        arXiv:1708.06519
 """
 
 from __future__ import annotations

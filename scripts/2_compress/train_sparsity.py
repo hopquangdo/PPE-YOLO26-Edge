@@ -1,12 +1,15 @@
-"""Sparsity training for YOLO26 (BN-gamma L1 regularization).
+"""Sparsity training of YOLO26: L1 on the BatchNorm gamma so that unimportant channels go to zero before pruning [1].
 
-Run before prune.py.
-  After backward: BN_gamma.grad += sr * sign(gamma)
-  This is gradient-level L1 (Network Slimming), NOT loss-level.
-  sr acts directly on gradient magnitude — typical range: 1e-3 .. 1e-1.
+The penalty is applied to the gradient, not the loss: after backward, ``gamma.grad += sr * sign(gamma)``, with sr
+decaying linearly to 10 % over training (engine/trainer.py). Layers whose channels cannot be cut (see
+``build_ignore_bn_set``) are left out. Pipeline position: trained model -> sparsity training (this script) -> prune.py.
 
-Example:
-    python scripts/2_compress/train_sparsity.py
+    python scripts/2_compress/train_sparsity.py --weights weights/yolo26n_sho.pt --data dataset/ppe9/ppe-all.yaml \
+        --epochs 200 --patience 200 --batch 8 --imgsz 960 --sr 5e-3 --project runs/... --name n-sparsity
+
+References:
+    [1] Z. Liu et al., "Learning Efficient Convolutional Networks through Network Slimming", ICCV 2017.
+        arXiv:1708.06519
 """
 
 import argparse

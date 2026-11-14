@@ -1,3 +1,12 @@
+"""Per-image error statistics of the baseline and the four compressed models on the pooled test set.
+
+For each model: TP / FP / FN per class and per box-size tercile (by box area), mAP50 and the F1-confidence curve.
+Writes buckets.json, stat_<model>.json and f1_<model>.npz to /tmp/anal; fail.py reads them.
+
+One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
+to /tmp, edit them before reuse.
+"""
+
 import os, json, glob
 import numpy as np
 from ultralytics import YOLO

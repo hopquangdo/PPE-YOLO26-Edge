@@ -1,22 +1,22 @@
-"""QAT (Quantization-Aware Training) trainer cho pruned YOLO26 — NVIDIA TensorRT INT8.
+"""Quantization-aware training of a pruned YOLO26 for a TensorRT INT8 engine.
 
-Xem ``PLAN_QAT.md`` để biết thiết kế đầy đủ. Port từ repo than chiếu
-(``Pruned-QAT-for-YOLOv8-.../qat_pruned_trainer.py``, viết cho YOLOv8) nhưng
-**không** reimplement lại toàn bộ ``_setup_train`` như bản gốc — bản gốc copy gần
-như nguyên văn nội bộ ``BaseTrainer`` của ultralytics 8.3.231 (build dataloader,
-optimizer, EMA, freeze layer thủ công), rất dễ vỡ khi ultralytics nâng cấp (repo
-này đang ở 8.4.52). Ở đây dùng chiến lược tối thiểu hoá override (PLAN_QAT.md 1.5):
+``QATTrainerYolo26`` extends ``DetectionTrainer`` with as few overrides as possible: ``get_model()`` builds the pruned
+model as usual and then inserts fake-quantizers [1]; ``_setup_train()`` runs the stock setup and then calibrates the
+activation ranges (max, or histogram with entropy / percentile / mse [2]), freezes BatchNorm, turns AMP off and divides
+lr0 by 100. Quantizers inside the attention blocks (C2PSA, C3k2 attention) and the Detect head stay off (FP32) unless
+``QAT_DETECT_INT8=1``. Extra ``model.train()`` kwargs: ``calib_batches`` (default 256), ``recalib_every`` (epochs, 0 = off).
 
-- ``get_model()``: tái dùng ``DetectionTrainer.get_model()`` (đã biết load
-  ``maskbndict``/pruned checkpoint qua cờ ``finetune``, xem ``train.py:171-198``)
-  để dựng ``DetectionModelPruned`` — chỉ thêm bước quant hoá trước/sau.
-- ``_setup_train()``: gọi ``super()._setup_train()`` để dùng nguyên toàn bộ logic
-  dataloader/optimizer/EMA/freeze của ``BaseTrainer``, chỉ chèn thêm phần
-  QAT-specific (BN freeze hook, tắt AMP) sau khi super() chạy xong.
+Pipeline position: pruned + recovered checkpoint -> QAT (this trainer) -> qdq_ties -> Q/DQ ONNX -> TensorRT engine.
 
-Yêu cầu ``pytorch_quantization`` (NVIDIA) — không cài được trên máy Windows
-CPU-only hiện tại, chỉ viết + review logic ở đây; test thật cần môi trường Linux/GPU
-khớp target Jetson Orin Nano + TensorRT (PLAN_QAT.md mục 1.5).
+    model.train(trainer=QATTrainerYolo26, data=..., epochs=20, calib_batches=256)   # see scripts/3_quantize/qat.py
+
+Needs CUDA and NVIDIA ``pytorch-quantization``.
+
+References:
+    [1] B. Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only
+        Inference", CVPR 2018. arXiv:1712.05877
+    [2] H. Wu, P. Judd, X. Zhang, M. Isaev, P. Micikevicius, "Integer Quantization for Deep Learning Inference:
+        Principles and Empirical Evaluation", arXiv:2004.09602, 2020.
 """
 
 from __future__ import annotations

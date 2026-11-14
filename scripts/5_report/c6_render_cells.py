@@ -1,3 +1,11 @@
+"""Renders the detections of the baseline and the four compressed models on two chosen test images.
+
+Writes /tmp/qual/<image>_<model>.jpg (480x360) for the qualitative comparison figure.
+
+One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
+to /tmp, edit them before reuse.
+"""
+
 import os
 import cv2
 from ultralytics import YOLO

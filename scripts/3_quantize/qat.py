@@ -1,18 +1,19 @@
-"""QAT (Quantization-Aware Training) cho pruned YOLO26 — NVIDIA TensorRT INT8.
+"""Quantization-aware training of a pruned and recovered YOLO26 for a TensorRT INT8 engine.
 
-Bước cuối trong pipeline nối tiếp (PLAN_QAT.md):
-    sparsity training -> prune -> finetune/distill -> QAT (file này) -> export INT8 TensorRT
+Takes the output of distill.py or finetune.py (not a freshly pruned checkpoint), calibrates the quantizers on train
+images and fine-tunes briefly with QATTrainerYolo26 (ultralytics/qat/nvidia_tensorrt). lr0 is divided by 100 inside
+the trainer. Pipeline position: distill.py / finetune.py -> QAT (this script) -> tie_qat_scales.py -> 6_deploy.
 
-Input phải là checkpoint đã pruned VÀ đã phục hồi độ chính xác (finetune.py hoặc
-distill.py) — không chạy QAT trực tiếp trên checkpoint vừa prune còn yếu.
+    python scripts/3_quantize/qat.py --checkpoint runs/.../n-distill-p50/weights/best.pt \
+        --data dataset/ppe9/ppe-all.yaml --epochs 20 --imgsz 960 --calib-method histogram --calib-amax percentile
 
-Yêu cầu: `pytorch-quantization` (NVIDIA) cài sẵn — thư viện này cần CUDA, không
-chạy được trên máy Windows CPU-only (xem PLAN_QAT.md mục 1.5). Script này cần môi
-trường Linux/GPU khớp target Jetson Orin Nano + TensorRT.
+Needs CUDA and NVIDIA ``pytorch-quantization``.
 
-Example:
-    python scripts/3_quantize/qat.py --checkpoint runs/detect/finetune/weights/best.pt \
-        --data coco128.yaml --epochs 20 --lr0 1e-3
+References:
+    [1] B. Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only
+        Inference", CVPR 2018. arXiv:1712.05877
+    [2] H. Wu, P. Judd, X. Zhang, M. Isaev, P. Micikevicius, "Integer Quantization for Deep Learning Inference:
+        Principles and Empirical Evaluation", arXiv:2004.09602, 2020.
 """
 
 from __future__ import annotations

@@ -13,6 +13,10 @@ processes (``--parallel``); the optimizer's random stream and results are identi
 Example:
     python scripts/1_sho/experiment.py --model weights/yolo26n.pt --data dataset/ppe-custom.yaml \
         --pop 10 --gmax 5 --parallel 5 --out runs/exp01
+
+References:
+    [1] G. Dhiman, V. Kumar, "Spotted Hyena Optimizer: A Novel Bio-inspired Based Metaheuristic Technique for
+        Engineering Applications", Advances in Engineering Software 114, 2017.
 """
 
 from __future__ import annotations

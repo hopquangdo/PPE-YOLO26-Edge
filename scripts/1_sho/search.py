@@ -1,4 +1,15 @@
-"""SHO hyperparameter search for a YOLO detection model."""
+"""SHO hyperparameter search for a YOLO detection model, without the logging and baseline run of experiment.py.
+
+Each candidate hyperparameter set is scored by a short proxy training; the best set is written to a YAML that
+``model.train(cfg=...)`` can take, and then one full training is run with it.
+
+    python scripts/1_sho/search.py --model weights/yolo26n.pt --data dataset/ppe9/ppe-all.yaml --pop 6 --gmax 3 \
+        --proxy-epochs 3 --imgsz 320 --output runs/sho/best.yaml
+
+References:
+    [1] G. Dhiman, V. Kumar, "Spotted Hyena Optimizer: A Novel Bio-inspired Based Metaheuristic Technique for
+        Engineering Applications", Advances in Engineering Software 114, 2017.
+"""
 
 from __future__ import annotations
 

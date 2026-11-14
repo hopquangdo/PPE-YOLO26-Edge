@@ -1,11 +1,9 @@
-"""Fine-tune a pruned YOLO26 checkpoint (yolo26_pruned.pt with maskbndict).
+"""Recovery training of a pruned YOLO26 by plain supervised fine-tuning (no teacher).
 
-Alternative to distill.py as the recovery-training step after prune.py — plain
-supervised fine-tuning, no teacher.
+Alternative to distill.py after prune.py; the checkpoint's ``maskbndict`` rebuilds the pruned architecture.
 
-Example:
-    python scripts/2_compress/finetune.py --weights runs/prune/yolo26_pruned.pt \
-        --data coco128.yaml --epochs 100
+    python scripts/2_compress/finetune.py --weights runs/.../prune/p50/yolo26_pruned.pt \
+        --data dataset/ppe9/ppe-all.yaml --epochs 100 --batch 8 --imgsz 960 --project runs/... --name n-finetune-p50
 """
 
 from __future__ import annotations

@@ -1,3 +1,11 @@
+"""Picks test images where the compressed models err most against the baseline and renders them side by side.
+
+Reads /tmp/anal/stat_<model>.json from anal.py and writes the ground truth and each model's detections to /tmp/fail.
+
+One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
+to /tmp, edit them before reuse.
+"""
+
 import os, json
 import numpy as np
 import cv2

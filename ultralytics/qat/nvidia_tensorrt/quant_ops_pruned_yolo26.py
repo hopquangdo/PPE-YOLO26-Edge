@@ -1,16 +1,18 @@
-"""Quantized forward methods cho các module pruned YOLO26 (NVIDIA TensorRT QAT).
+"""Quantized forwards for the pruned YOLO26 modules, so every tensor TensorRT runs in INT8 has a Q/DQ pair.
 
-Port từ repo than chiếu (``Pruned-QAT-for-YOLOv8-.../quant_ops_pruned.py``, viết cho
-YOLOv8). Khác biệt chính so với bản gốc — xem ``PLAN_QAT.md`` mục 1.3:
+``quant_module_change_pruned_yolo26(model)`` swaps in quantizer-carrying versions of the operations that
+``quant_modules`` does not cover: the residual add of a bottleneck (``QuantAdd``), the asymmetric split of every C3k2
+block after pruning (``QuantC3k2SplitPruned``, shared by C3k2 / C3k2-C3k / C3k2-attention), ``Concat`` and ``Upsample``.
+Convolutions get their quantizers from ``quant_modules``. Attention blocks have no quantized forward here: their
+quantizers are disabled by the QAT trainer and they run in FP32.
 
-- ``C2fPruned`` (YOLOv8, ``.chunk(2, 1)``) không tồn tại trong YOLO26. Thay bằng
-  ``C3k2Pruned``/``C3k2C3kPruned``/``C3k2AttnPruned`` — cả ba đều đã dùng
-  ``.split(cv1_split_sections, dim=1)`` sẵn (bất đối xứng sau pruning, xem
-  ``block_pruned.py``), nên dùng chung một forward quantized duy nhất.
-- Attention block (``C2PSAPruned``, ``C3k2AttnPruned``) **không** có forward
-  quantized riêng ở đây — theo quyết định giữ FP32 (PLAN_QAT.md mục 1.1), chỉ cần
-  đảm bảo quantizer bên trong bị disable (``_skip_attention_quantizers`` trong
-  ``qat_trainer_yolo26.py``), không cần thêm ``QuantXxx`` op cho chúng.
+Needs CUDA and NVIDIA ``pytorch-quantization``.
+
+References:
+    [1] B. Jacob et al., "Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only
+        Inference", CVPR 2018. arXiv:1712.05877
+    [2] H. Wu, P. Judd, X. Zhang, M. Isaev, P. Micikevicius, "Integer Quantization for Deep Learning Inference:
+        Principles and Empirical Evaluation", arXiv:2004.09602, 2020.
 """
 
 from __future__ import annotations

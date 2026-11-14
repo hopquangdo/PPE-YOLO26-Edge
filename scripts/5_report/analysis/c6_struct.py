@@ -1,5 +1,8 @@
-"""Cấu trúc mô hình sau cắt 50%: số kênh và tham số còn lại theo từng lớp của YOLO26n, nhánh A và nhánh B.
-Chạy từ thư mục gốc: PYTHONPATH=. python scripts/5_report/analysis/c6_struct.py
+"""Channels and parameters left per layer of YOLO26n after 50 % pruning, branch A vs branch B.
+
+Prints one row per layer and saves the figure DATN/Báo cáo/Hinh_ve/c6_cau_truc_sau_cat.pdf.
+
+    PYTHONPATH=. python scripts/5_report/analysis/c6_struct.py
 """
 import re, collections, warnings
 import torch

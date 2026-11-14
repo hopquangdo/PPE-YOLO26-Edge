@@ -1,3 +1,12 @@
+"""Agreement between the baseline's detections and each compressed model's on every test image.
+
+Boxes are matched one-to-one by class and IoU >= 0.5; per image it gives the Dice of the two box sets and the mean IoU of
+the matched pairs. Writes /tmp/agree.json.
+
+One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
+to /tmp, edit them before reuse.
+"""
+
 import os, glob, json
 import numpy as np
 from ultralytics import YOLO

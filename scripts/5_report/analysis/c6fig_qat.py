@@ -1,3 +1,11 @@
+"""PR curve, confusion matrix and per-class AP50 of the two QAT models (test split, no fuse so the quantizers stay).
+
+Writes /tmp/c6fig/<model>.npz next to the output of c6fig.py.
+
+One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
+to /tmp, edit them before reuse.
+"""
+
 import os
 import numpy as np
 from ultralytics import YOLO
