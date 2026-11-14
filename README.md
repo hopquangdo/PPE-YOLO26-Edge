@@ -90,12 +90,10 @@ python scripts/2_compress/prune.py --weights <sparsity>/weights/last.pt \
 
 ### 4. Recovery
 
-Recover by distillation:
+Recover by distillation (CrossKD + PKD + two-branch agreement weight, thesis hyperparameters built in; also distills the full YOLO26n when the student is `yolo26n.pt`):
 
 ```bash
-python scripts/2_compress/distill.py --teacher <yolo26s_sho>.pt \
-    --student-checkpoint <prune>/yolo26_pruned.pt --data dataset/ppe9/ppe-all.yaml \
-    --epochs 100 --lr0 3e-4 --lambda-cwd 2 --imgsz 960
+bash scripts/run/run_distill.sh <yolo26s_sho>.pt <prune>/yolo26_pruned.pt 0
 ```
 
 Or recover by fine-tuning:

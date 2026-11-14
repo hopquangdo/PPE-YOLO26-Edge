@@ -1,7 +1,7 @@
-"""Kiểm thử đơn vị cho kd_method của DistillTrainer: builtin và ckd_b (bản B).
+"""Kiểm thử đơn vị cho chưng cất bản B (CrossKD + PKD + trọng số đồng thuận hai nhánh).
 
 Chạy trên CPU, không cần data hay checkpoint: student YOLO26n / teacher YOLO26s dựng từ yaml (9 lớp).
-    pytest tests/test_distill_ban_b.py -q
+    pytest tests/test_distill.py -q
 """
 
 import pytest
@@ -9,22 +9,23 @@ import torch
 
 from ultralytics.models.yolo.detect.distill_trainer import (
     DistillDetectionModel,
+    DistillTrainer,
     _teacher_forward_preds,
 )
 from ultralytics.nn.tasks import DetectionModel
-from ultralytics.utils.distill_methods import PROJ_ATTR, builtin_loss, ckd_b_loss, parse_params, strip_distill
+from ultralytics.utils.distill_methods import DEFAULT_PARAMS, PROJ_ATTR, ckd_b_loss, parse_params, strip_distill
 
 IMG = 64
 
 
-def _pair(kd_method="ckd_b"):
+def _pair():
     torch.manual_seed(0)
     student = DetectionModel("yolo26n.yaml", nc=9, verbose=False)
     teacher = DetectionModel("yolo26s.yaml", nc=9, verbose=False).eval()
     for p in teacher.parameters():
         p.requires_grad = False
     student.__class__ = DistillDetectionModel
-    student.attach_teacher(teacher, kd_method=kd_method, dis=0.14 if kd_method == "ckd_b" else 6.0)
+    student.attach_teacher(teacher, dis=0.14)
     student.train()
     return student, teacher
 
@@ -75,31 +76,11 @@ def test_b2_toggle():
     assert torch.isfinite(a) and torch.isfinite(b) and not torch.allclose(a, b)
 
 
-def test_builtin_matches_ultralytics_formula():
-    """builtin_loss = sum_P L2 có trọng số max_c sigmoid((s_o2m + s_o2o)/2), như DistillationModel 8.4.152."""
-    student, teacher = _pair("builtin")
-    img = torch.rand(2, 3, IMG, IMG)
-    tp = _kd_forward(student, teacher, img)
-    with torch.no_grad():
-        got = builtin_loss(student, tp)
-        sc = (tp["one2many"]["scores"] + tp["one2one"]["scores"]) / 2
-        feats = [student._teacher_feats[n] for n in student._feat_layers]
-        parts = torch.split(sc, [f.shape[-2] * f.shape[-1] for f in feats], dim=-1)
-        ref = 0.0
-        for n, part in zip(student._feat_layers, parts):
-            w = part.sigmoid().max(dim=1, keepdim=True).values
-            s = getattr(student, PROJ_ATTR)[n.replace(".", "_")](student._student_feats[n])
-            t = student._teacher_feats[n]
-            c = s.shape[1]
-            mse = (s.flatten(2) - t.flatten(2)) ** 2
-            ref = ref + (mse * w).sum() / (w.sum() * c + 1e-9)
-    assert torch.allclose(got, ref, rtol=1e-5, atol=1e-7)
-
-
 def test_parse_params():
-    assert parse_params(None) == {}
-    assert parse_params('{"agree": false}') == {"agree": False}
-    assert parse_params({"w_o2o": 0}) == {"w_o2o": 0}
+    assert parse_params(None) == DEFAULT_PARAMS
+    assert parse_params('{"agree": false}') == {**DEFAULT_PARAMS, "agree": False}
+    with pytest.raises(ValueError):
+        parse_params({"lambda_cwd": 2})
 
 
 def test_strip_distill_roundtrip(tmp_path):
@@ -111,11 +92,14 @@ def test_strip_distill_roundtrip(tmp_path):
     strip_distill(str(src), str(dst))
     m = torch.load(dst, map_location="cpu", weights_only=False)["model"]
     assert type(m) is DetectionModel
-    assert PROJ_ATTR not in m._modules and "distill_adapters" not in m._modules
-    assert not any(hasattr(m, a) for a in ("_kd_method", "_dis", "_kd_params", "_feat_layers"))
+    assert PROJ_ATTR not in m._modules
+    assert not any(hasattr(m, a) for a in ("_dis", "_kd_params", "_feat_layers"))
+    assert not any(mod._forward_hooks for mod in m.modules()), "hook lấy đặc trưng phải bị gỡ"
     m.eval()(torch.rand(1, 3, IMG, IMG))  # chạy được như model thường
 
 
-def test_invalid_method():
+@pytest.mark.parametrize("kw", [{"kd_method": "cwd_kd"}, {"kd_method": "builtin"}, {"lambda_cwd": 2.0}])
+def test_old_methods_rejected(kw):
+    """Các phương pháp cũ (CWD, builtin) đã bị bỏ: trainer báo lỗi rõ ràng thay vì chạy sai."""
     with pytest.raises(ValueError):
-        _pair("khong_co")
+        DistillTrainer(overrides={"teacher": "yolo26s.pt", "model": "yolo26n.yaml", **kw})

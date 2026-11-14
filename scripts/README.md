@@ -10,7 +10,7 @@ Thư mục đánh số theo thứ tự các bước của chuỗi. Thuật toán
 | `2_compress/` | `train_sparsity.py` | huấn luyện thưa hóa với phạt L1 lên $\gamma$ của BatchNorm |
 | | `prune.py`, `check_prune.py` | cắt kênh theo ngưỡng toàn cục và kiểm tra mô hình đã cắt |
 | | `finetune.py` | tinh chỉnh sau cắt (nhánh B) |
-| | `distill.py` | chưng cất, teacher YOLO26s (nhánh A) |
+| | `distill.py` | chưng cất bản B (CrossKD + PKD + trọng số đồng thuận hai nhánh), teacher YOLO26s-SHO; gọi qua `run/run_distill.sh` |
 | `3_quantize/` | `ptq.py` | lượng tử hóa sau huấn luyện INT8 |
 | | `qat.py`, `tie_qat_scales.py`, `export_qat_onnx.py` | QAT INT8, đồng bộ thang lượng tử, xuất ONNX có Q/DQ |
 | `4_eval/` | `eval_sets.py` | đánh giá trên 6 tập (all, baseline, client1 đến client4), val và test. Mô hình QAT/PTQ phải thêm `--no-fuse` |

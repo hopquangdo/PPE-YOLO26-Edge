@@ -1,17 +1,15 @@
-"""Distillation training for pruned YOLO26: teacher(yolo26l/x) -> student(yolo26_pruned.pt).
+"""Chưng cất bản B (CrossKD + PKD + trọng số đồng thuận hai nhánh): teacher YOLO26s-SHO -> student YOLO26n.
 
-Replaces finetune.py as the recovery-training step (PLAN.md section 1) — the task
-loss (box+cls on ground truth) is already included alongside the distill loss, so
-this is not meant to run after finetune.py, it runs instead of it.
+Student có thể là:
+  - checkpoint YOLO26n thường (vd ``yolo26n.pt``)             -> chưng cất bình thường;
+  - checkpoint đã prune (có ``maskbndict``, đầu ra của prune.py) -> phục hồi độ chính xác sau prune.
+Script tự nhận ra hai trường hợp. Siêu tham số huấn luyện mặc định là bộ SHO của YOLO26n (``SHO_HP`` dưới đây),
+đúng cấu hình đã dùng cho kết quả của đồ án. Xong sẽ ghi thêm ``weights/best_clean.pt`` (đã bỏ projector, có
+``maskbndict`` nếu student là model prune) để đánh giá / QAT / export.
 
-Example:
-    python scripts/2_compress/distill.py --teacher yolo26l.pt \
-        --student-checkpoint runs/prune_test/yolo26_pruned.pt \
-        --data coco128.yaml --lambda-cwd 50 --temperature 4.0 --epochs 50
-
-    # bản B (CrossKD + PKD + B2), dis mặc định 0.14 — xem docs/DISTILL_BAN_B.md
-    python scripts/2_compress/distill.py --kd-method ckd_b --teacher yolo26s.pt \
-        --student-checkpoint yolo26n.pt --no-finetune --data data.yaml --epochs 100
+Ví dụ:
+    python scripts/2_compress/distill.py --teacher yolo26s_sho_best.pt --student yolo26n.pt
+    python scripts/2_compress/distill.py --teacher yolo26s_sho_best.pt --student <prune>/p50/yolo26_pruned.pt --seed 1
 """
 
 from __future__ import annotations
@@ -24,74 +22,109 @@ ROOT = Path(__file__).resolve().parents[2]  # repo root (this file lives in scri
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import torch
+
 from ultralytics import YOLO
+from ultralytics.cfg import DEFAULT_CFG_DICT
 from ultralytics.models.yolo.detect.distill_trainer import DistillTrainer
+from ultralytics.utils.distill_methods import DIS, strip_distill
+
+# Bộ siêu tham số SHO của YOLO26n (đọc từ yolo26n_sho_best.pt) — dùng cho mọi lần chưng cất của đồ án.
+SHO_HP = dict(
+    optimizer="AdamW",
+    lr0=0.00157381926928287,
+    lrf=0.14124556493225743,
+    momentum=0.8463576924993821,
+    weight_decay=7.624175411556343e-05,
+    warmup_epochs=4.019381514606733,
+    warmup_momentum=0.5521914198865376,
+    warmup_bias_lr=0.1,
+    box=7.5,
+    cls=0.5,
+    dfl=1.5,  # với YOLO26 (reg_max=1) đây là trọng số loss L1 trên 4 khoảng cách hộp
+    cos_lr=False,
+    close_mosaic=10,
+    nbs=64,
+    patience=30,
+    amp=True,
+    deterministic=True,
+)
+# Tham số huấn luyện được phép lấy từ checkpoint khác qua --hp-from
+HP_KEYS = [
+    "optimizer", "lr0", "lrf", "momentum", "weight_decay", "warmup_epochs", "warmup_momentum", "warmup_bias_lr",
+    "box", "cls", "dfl", "cos_lr", "close_mosaic", "nbs", "hsv_h", "hsv_s", "hsv_v", "degrees", "translate", "scale",
+    "shear", "perspective", "flipud", "fliplr", "mosaic", "mixup", "cutmix", "copy_paste", "erasing", "patience",
+]
 
 
 def parse_opt():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--teacher", type=str, required=True, help="teacher checkpoint (e.g. yolo26l.pt)")
-    parser.add_argument("--student-checkpoint", type=str, required=True, help="pruned checkpoint from prune.py")
-    parser.add_argument("--data", type=str, default="coco128.yaml")
-    parser.add_argument("--epochs", type=int, default=50)
-    parser.add_argument("--batch", type=int, default=16)
-    parser.add_argument("--lambda-cwd", type=float, default=50.0, help="CWD feature-loss weight (PLAN.md 4.1)")
-    parser.add_argument("--temperature", type=float, default=4.0, help="softmax temperature for CWD/cls KD")
-    parser.add_argument(
-        "--kd-method",
-        type=str,
-        default="cwd_kd",
-        choices=["cwd_kd", "builtin", "ckd_b"],
-        help="cwd_kd (mặc định) | builtin (Ultralytics 8.4.152) | ckd_b (bản B)",
-    )
-    parser.add_argument("--dis", type=float, default=None, help="hệ số KD cho builtin/ckd_b (mặc định 6.0 / 0.14)")
-    parser.add_argument("--kd-params", type=str, default=None, help="JSON cho ckd_b, vd '{\"agree\": false}'")
-    parser.add_argument(
-        "--no-finetune", action="store_true", help="student không phải checkpoint pruned (vd yolo26n.pt)"
-    )
-    parser.add_argument("--optimizer", type=str, default="AdamW", help="'auto' để giống thí nghiệm bản B trên Kaggle")
-    parser.add_argument("--lr0", type=float, default=1e-3)
-    parser.add_argument("--momentum", type=float, default=0.9)
-    parser.add_argument("--patience", type=int, default=50)
-    parser.add_argument("--project", type=str, default="runs/detect")
-    parser.add_argument("--name", type=str, default="distill-yolo26-pruned")
-    parser.add_argument("--imgsz", type=int, default=640)
-    parser.add_argument("--workers", type=int, default=8)
-    parser.add_argument("--device", default=None)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--fraction", type=float, default=1.0, help="share of the train set to use (smoke tests)")
-    parser.add_argument("--exist-ok", action="store_true", help="reuse project/name instead of adding a suffix")
-    return parser.parse_args()
+    p = argparse.ArgumentParser(description="Chưng cất bản B cho YOLO26")
+    p.add_argument("--teacher", required=True, help="checkpoint teacher (YOLO26s-SHO)")
+    p.add_argument("--student", "--student-checkpoint", dest="student", required=True,
+                   help="checkpoint student: yolo26n.pt hoặc checkpoint đã prune (có maskbndict)")
+    p.add_argument("--data", default="dataset/ppe9/ppe-all.yaml")
+    p.add_argument("--epochs", type=int, default=100)
+    p.add_argument("--batch", type=int, default=16)
+    p.add_argument("--imgsz", type=int, default=960)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--dis", type=float, default=DIS, help="hệ số loss chưng cất (mặc định 0.14)")
+    p.add_argument("--kd-params", default=None, help='chỉ cho ablation, JSON vd \'{"agree": false}\'')
+    p.add_argument("--hp-from", default=None, help="lấy siêu tham số huấn luyện từ train_args của checkpoint này "
+                                                    "thay cho bộ SHO mặc định")
+    p.add_argument("--device", default=None)
+    p.add_argument("--workers", type=int, default=8)
+    p.add_argument("--project", default="runs/distill")
+    p.add_argument("--name", default=None, help="mặc định: kd-<tên student>-s<seed>")
+    p.add_argument("--fraction", type=float, default=1.0, help="tỉ lệ tập train (chạy thử nhanh)")
+    p.add_argument("--exist-ok", action="store_true")
+    return p.parse_args()
+
+
+def training_hp(hp_from: str | None) -> dict:
+    if not hp_from:
+        return dict(SHO_HP)
+    ta = torch.load(hp_from, map_location="cpu", weights_only=False).get("train_args") or {}
+    hp = {k: ta[k] for k in HP_KEYS if k in ta and k in DEFAULT_CFG_DICT}
+    if not hp:
+        raise ValueError(f"{hp_from} không có train_args")
+    return hp
 
 
 def main(opt):
-    model = YOLO(opt.student_checkpoint)
+    ck = torch.load(opt.student, map_location="cpu", weights_only=False)
+    pruned = isinstance(ck, dict) and "maskbndict" in ck
+    del ck
+    name = opt.name or f"kd-{Path(opt.student).stem}-s{opt.seed}"
+    print(f"[distill] student={opt.student} ({'đã prune' if pruned else 'không prune'}), teacher={opt.teacher}, "
+          f"dis={opt.dis}, seed={opt.seed}")
+
+    model = YOLO(opt.student)
     model.train(
         trainer=DistillTrainer,
         teacher=opt.teacher,
-        lambda_cwd=opt.lambda_cwd,
-        kd_temperature=opt.temperature,
-        kd_method=opt.kd_method,
         dis=opt.dis,
         kd_params=opt.kd_params,
+        finetune=pruned,  # True -> trainer dựng lại kiến trúc prune từ maskbndict
         data=opt.data,
         epochs=opt.epochs,
-        finetune=not opt.no_finetune,
-        optimizer=opt.optimizer,
-        warmup_bias_lr=0.0,  # same as finetune.py: the default 0.1 on biases wrecks an already trained head
-        lr0=opt.lr0,
-        momentum=opt.momentum,
-        patience=opt.patience,
         batch=opt.batch,
         imgsz=opt.imgsz,
-        project=opt.project,
-        name=opt.name,
-        workers=opt.workers,
-        device=opt.device,
         seed=opt.seed,
+        device=opt.device,
+        workers=opt.workers,
+        project=str(Path(opt.project).resolve()),  # tuyệt đối, để không bị lồng vào runs/detect/
+        name=name,
         fraction=opt.fraction,
         exist_ok=opt.exist_ok,
+        **training_hp(opt.hp_from),
     )
+
+    save_dir = Path(model.trainer.save_dir)
+    best = save_dir / "weights" / "best.pt"
+    if best.exists():
+        clean = best.with_name("best_clean.pt")
+        strip_distill(str(best), str(clean), pruned_ckpt=opt.student if pruned else None)
+        print(f"[distill] xong: {clean}  (đã bỏ projector; dùng file này để đánh giá / QAT / export)")
 
 
 if __name__ == "__main__":
