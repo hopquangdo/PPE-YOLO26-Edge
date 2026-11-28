@@ -76,6 +76,12 @@ def parse_opt():
         help="round each layer's kept channels up to a multiple of K (8 = FP16 tile, 32 = INT8 tile); 0 = off",
     )
     parser.add_argument(
+        "--round-mode",
+        choices=["half", "total"],
+        default="half",
+        help="layers whose output is split in two (C3k2/C2PSA cv1): round each half to K (half) or only the total (total)",
+    )
+    parser.add_argument(
         "--prune-head",
         action="store_true",
         help="also prune the Detect head; off by default because one2one_cv2/cv3 (the inference branch) are built as "
@@ -163,7 +169,7 @@ def main(opt):
         g = gamma.abs()
         floor = min(g.numel(), max(opt.min_keep, math.ceil(opt.min_keep_frac * g.numel())))
         keep = max(int(g.ge(thre).sum().item()), floor)
-        if opt.round_to > 0 and name in chunk_bn_list and g.numel() % 2 == 0:
+        if opt.round_to > 0 and opt.round_mode == "half" and name in chunk_bn_list and g.numel() % 2 == 0:
             # Chunked layer (C3k2/C2PSA cv1): its output is split into two halves that take different paths, so each half
             # is rounded to K on its own. Rounding only the total leaves e.g. 25 + 39 channels: the split falls inside an
             # INT8 32-channel block and TensorRT has to copy the tensors at the split and the concat (extra Reformat layers).

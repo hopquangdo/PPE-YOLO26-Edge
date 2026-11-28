@@ -283,6 +283,10 @@ class QATTrainerYolo26(DetectionTrainer):
 
         _skip_detect_quantizers_yolo26(model)
         _skip_attention_quantizers_yolo26(model)
+        if os.environ.get("QAT_TIE_BEFORE") == "1":  # tie the scales before QAT, so training uses the scales the engine uses
+            from ultralytics.qat.nvidia_tensorrt.qdq_ties import apply_scale_ties
+
+            apply_scale_ties(model, imgsz=960, device=self.device)
         return model
 
     def _setup_train(self):

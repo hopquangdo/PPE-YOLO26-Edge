@@ -39,13 +39,13 @@ The task is detecting 9 classes of personal protective equipment on construction
 
 ## Main Results
 
-Test-set accuracy and latency. Engine is TensorRT INT8 at batch 1, 960 px. Latency is per-frame on edge hardware (emulated).
+Test-set accuracy. Latency and FPS at batch 1, 960 px, on edge hardware (emulated). Baseline is YOLO26n trained with the default hyperparameters, run as an FP32 TensorRT engine. Ours is the same architecture with tuned hyperparameters, distillation, QAT to INT8 and Q/DQ graph optimization, so parameters and GFLOPs are unchanged.
 
-| Model | mAP50 | mAP50-95 | Params (M) | GFLOPs | Engine (MB) | Latency (ms) | FPS |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **YOLO26n** | 0.622 | 0.362 | 2.507 | 13.02 | 10.85 | 15.80 | 63.3 |
-| **Our** | 0.601 | 0.342 | 1.43 | 10.05 | 11.02 | 7.90 | 126.6 |
-| Improvement | −3.4 % | −5.5 % | −43.0 % | −22.8 % | +1.6 % | **−50.0 %** | **+100.0 %** |
+| Model | mAP50 | mAP50-95 | Engine (MB) | Latency (ms) | FPS |
+|---|---:|---:|---:|---:|---:|
+| **Baseline** | 0.622 | 0.362 | 16.1 | 16.34 | 61.2 |
+| **Ours** | 0.643 | 0.385 | 11.3 | 6.86 | 145.9 |
+| Change | +3.4 % | +6.4 % | −29.8 % | **−58.0 %** | **+138.4 %** |
 
 ## Installation
 
@@ -158,13 +158,6 @@ The edge node runs the INT8 engine in a DeepStream multi-stream pipeline. The cl
 ## Citation
 
 ```bibtex
-@thesis{do2026ppe,
-  author      = {Do, Hop Quang},
-  title       = {Real-Time Personal Protective Equipment Detection: Model Compression and Multi-Stream Inference on EdgeAI},
-  type        = {Bachelor's thesis},
-  institution = {Hanoi University of Civil Engineering},
-  year        = {2026}
-}
 
 @inproceedings{luong2026edge,
   author    = {Luong, Tam Thanh and Do, Hop Quang and Nguyen, Anh Tien and Trinh, Khanh Bao and

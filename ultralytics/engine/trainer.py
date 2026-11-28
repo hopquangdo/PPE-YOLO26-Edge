@@ -500,6 +500,11 @@ class BaseTrainer:
                         # Decaying it lets the network stabilize on the surviving channels in the
                         # back half of training instead of being squeezed the whole time.
                         srtmp = self.sr * (1 - 0.9 * self.epoch / self.epochs)
+                        if os.environ.get("SR_CONST") == "1":  # constant sr, no decay
+                            srtmp = self.sr
+                        # SR_BETA > 0 also puts L1 on the BN bias beta, with weight SR_BETA * sr, so cut channels carry a
+                        # smaller constant phi(beta) into the next layer
+                        _sr_beta = float(os.environ.get("SR_BETA", "0") or 0)
                         model_u = unwrap_model(self.model)
                         if not hasattr(self, "_ignore_bn_set"):
                             self._ignore_bn_set = build_ignore_bn_set(model_u)
@@ -508,6 +513,8 @@ class BaseTrainer:
                             if isinstance(m, nn.BatchNorm2d) and (k not in ignore_bn_set):
                                 if m.weight.grad is not None:
                                     m.weight.grad.data.add_(srtmp * torch.sign(m.weight.data))
+                                    if _sr_beta and m.bias is not None and m.bias.grad is not None:
+                                        m.bias.grad.data.add_(_sr_beta * srtmp * torch.sign(m.bias.data))
                     else:
                         self.scaler.scale(self.loss).backward()
                 except torch.cuda.OutOfMemoryError:

@@ -1,0 +1,163 @@
+% =====================================================================
+%  CHƯƠNG 6. TRIỂN KHAI ỨNG DỤNG
+%  6.1: để trống · 6.2: triển khai trên thiết bị biên (Nguyễn Tiến Công)
+% =====================================================================
+\chapter{Triển khai ứng dụng}
+\label{chap:tk}
+
+%---------------------------------------------------------------------
+\section{Dashboard}
+\label{sec:tk_dashboard}
+
+
+%---------------------------------------------------------------------
+\section{Triển khai trên thiết bị biên}
+\label{sec:tk_bien}
+
+Mô hình YOLO26n sau chưng cất được triển khai trên Jetson Orin Nano Super nối trực tiếp với camera. Toàn bộ suy luận và luật cảnh báo chạy trên thiết bị: cài đặt môi trường (Mục~\ref{sec:tk_thietbi}), chuyển mô hình sang TensorRT (Mục~\ref{sec:tk_chuyendoi}), đọc camera và chạy vòng lặp suy luận (Mục~\ref{sec:tk_camera}), và áp luật cảnh báo vi phạm (Mục~\ref{sec:tk_luat}).
+
+\subsection{Thiết bị và môi trường phần mềm}
+\label{sec:tk_thietbi}
+
+\begin{table}[H]\centering\small
+\caption{Phần cứng thiết bị biên.}
+\label{tab:tk_phancung}
+\begin{tabular}{ll}
+\toprule
+Thành phần & Thông số\\
+\midrule
+Thiết bị & NVIDIA Jetson Orin Nano Super Developer Kit\\
+Hiệu năng AI & 67 TOPS (INT8)\\
+GPU & kiến trúc Ampere, 1\,024 lõi CUDA, 32 lõi Tensor\\
+CPU & 6 lõi Arm Cortex-A78AE\\
+Bộ nhớ & 8 GB LPDDR5, 102 GB/s, dùng chung CPU--GPU\\
+Công suất & 7--25 W; đồ án dùng chế độ MAXN\_SUPER\\
+Camera & [tên camera, cổng USB hoặc CSI, độ phân giải, tốc độ khung hình]\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{Môi trường phần mềm trên Jetson.}
+\label{tab:tk_phanmem}
+\begin{tabular}{ll}
+\toprule
+Thành phần & Phiên bản\\
+\midrule
+JetPack / Linux for Tegra & 6.2.1 / R36.4.7\\
+CUDA / TensorRT & 12.6 / 10.3.0\\
+PyTorch / torchvision & 2.8.0 / 0.23.0 (bản biên dịch cho Jetson)\\
+NumPy / OpenCV & 1.26.4 / bản đi kèm hệ điều hành\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Cài đặt môi trường trên Jetson khác máy tính thông thường vì Jetson dùng CPU ARM và CUDA đi kèm JetPack. Bảng~\ref{tab:tk_loi} ghi các vấn đề gặp phải và cách xử lý.
+
+\begin{table}[H]\centering\small
+\caption{Các vấn đề khi cài đặt môi trường trên Jetson và cách xử lý.}
+\label{tab:tk_loi}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.2cm} >{\raggedright\arraybackslash}X}
+\toprule
+Vấn đề & Cách xử lý\\
+\midrule
+PyTorch cài từ kho PyPI được biên dịch cho CUDA 13, không chạy với CUDA 12.6 của JetPack 6 & Cài bản PyTorch 2.8.0 biên dịch riêng cho Jetson (CUDA 12.6), không kéo theo phụ thuộc để tránh ghi đè thư viện hệ thống\\
+NumPy 2.x không tương thích với OpenCV đi kèm hệ điều hành & Ghim NumPy 1.26.4\\
+Thư viện vẽ đồ thị của hệ thống lỗi khi Ultralytics nạp & Cài lại bản tương thích trong môi trường ảo riêng\\
+Engine TensorRT gắn với GPU và phiên bản TensorRT cụ thể & Dựng engine ngay trên Jetson, không mang engine dựng ở máy khác sang\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Chuyển đổi mô hình: PyTorch $\to$ ONNX $\to$ TensorRT}
+\label{sec:tk_chuyendoi}
+
+Mô hình sau huấn luyện ở dạng PyTorch chạy được trên Jetson nhưng chậm (Bảng~\ref{tab:tk_dinhdang}). Để đạt tốc độ thời gian thực, mô hình được chuyển qua định dạng trung gian ONNX rồi dựng thành engine TensorRT --- bộ tối ưu suy luận của NVIDIA, gộp các tầng, chọn kernel nhanh nhất cho GPU cụ thể và chạy ở độ chính xác thấp hơn.
+
+\begin{enumerate}
+\item \textbf{Làm gọn mô hình:} bỏ thầy và bộ chiếu, gộp mỗi tích chập với lớp BN đi sau, và bỏ nhánh o2m chỉ dùng khi huấn luyện. Mô hình triển khai còn 2,377 triệu tham số, 11,69 GFLOPs ở ảnh $960\times960$.
+\item \textbf{Xuất ONNX} với ảnh vào cố định $1\times3\times960\times960$. Nhờ nhánh o2o, đầu ra là một tensor $1\times300\times6$ (toạ độ hộp, độ tin cậy, lớp) đã sẵn sàng dùng, không cần NMS.
+\item \textbf{Dựng engine TensorRT FP16} trên Jetson: mất khoảng 6 phút, engine nặng 8,9 MB.
+\item \textbf{Kiểm tra lại độ chính xác} của engine trên toàn bộ tập test: mAP50-95 đạt 0,3805, so với 0,3807 của mô hình PyTorch đo trên máy huấn luyện (chênh $-0{,}0002$), tức chuyển đổi gần như không làm mất độ chính xác.
+\end{enumerate}
+
+\paragraph{Các vấn đề kỹ thuật đã xử lý.}
+\begin{itemize}
+\item \textbf{Chọn FP16 thay vì INT8.} Với TensorRT 10.3, đường xuất INT8 của Ultralytics buộc dùng lại nhánh o2m kèm NMS, làm mất ưu điểm không NMS của YOLO26. Đồ án vì vậy triển khai FP16.
+\item \textbf{Mô hình đã cắt tỉa xuất ra sai.} Đầu dự đoán của mô hình cắt tỉa là một lớp riêng, nên bước làm gọn không bỏ được nhánh o2m và tệp ONNX xuất ra 11 đầu ra thay vì 1. Tác giả viết bản vá để mô hình cắt tỉa cũng chỉ còn một đầu ra $1\times300\times6$; mAP trước và sau vá giống hệt nhau.
+\item \textbf{Lệch nhỏ khi đánh giá.} Engine có kích thước vào cố định nên ảnh luôn được đệm về $960\times960$, trong khi khi huấn luyện, bước đánh giá đệm theo tỉ lệ ảnh. Khác biệt này làm mAP trên Jetson lệch nhẹ so với máy huấn luyện, nên mọi so sánh trên Jetson được đo cùng một cách.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{Mô hình chưng cất chạy trên Jetson ở hai định dạng (ảnh 960, lô 1, trung vị 2 lượt đo).}
+\label{tab:tk_dinhdang}
+\begin{tabular}{lcc}
+\toprule
+& PyTorch FP32 & TensorRT FP16\\
+\midrule
+Độ trễ suy luận (ms) & 27,0 & 7,5\\
+Tốc độ (FPS) & 36,9 & 133\\
+Công suất board (W) & 17,8 & 18,7\\
+Năng lượng (mJ/ảnh) & 482 & 141\\
+\bottomrule
+\end{tabular}
+\end{table}
+TensorRT FP16 nhanh hơn 3,6 lần và tốn ít năng lượng hơn 3,4 lần cho mỗi ảnh so với chạy trực tiếp bằng PyTorch.
+
+\subsection{Kết nối camera và chương trình suy luận}
+\label{sec:tk_camera}
+
+Camera được nối trực tiếp vào Jetson. Với camera USB, khung hình được đọc qua giao diện V4L2 của Linux; với camera CSI, khung hình được đọc qua GStreamer, phần giải mã và đổi định dạng màu chạy trên phần cứng của Jetson. Chương trình suy luận chạy một vòng lặp liên tục (Thuật toán~\ref{alg:tk}).
+
+\begin{algorithm}[H]
+\caption{Vòng lặp suy luận trên Jetson}
+\label{alg:tk}
+\begin{algorithmic}[1]
+\Require camera; engine TensorRT FP16; cấu hình luật (Bảng~\ref{tab:tk_luat})
+\State Nạp engine một lần, cấp phát bộ nhớ vào/ra trên GPU
+\While{chương trình chạy}
+  \State Đọc khung hình từ camera; nếu mất kết nối, thử mở lại sau một khoảng chờ
+  \State Bỏ qua khung hình nếu vượt giới hạn tốc độ xử lý (FPS)
+  \State Đệm và co ảnh về $960\times960$, giữ tỉ lệ; chuẩn hoá giá trị điểm ảnh
+  \State Chạy engine, nhận tensor $300\times6$
+  \State Giữ các hộp có độ tin cậy $\ge$ ngưỡng; đổi toạ độ về kích thước khung hình gốc
+  \State Nối hộp với đối tượng ở khung hình trước (theo dõi bằng IoU)
+  \State Áp luật cảnh báo vi phạm (Mục~\ref{sec:tk_luat})
+  \State Vẽ hộp, hiển thị; với vi phạm đã xác nhận: lưu ảnh bằng chứng và tạo sự kiện
+\EndWhile
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Sự kiện vi phạm.} Mỗi vi phạm đã xác nhận được đóng gói thành một sự kiện gồm thời điểm, mã camera, lớp vi phạm, toạ độ hộp, độ tin cậy và ảnh bằng chứng đã vẽ hộp, rồi được ghi lại trên thiết bị.
+
+\subsection{Luật cảnh báo vi phạm}
+\label{sec:tk_luat}
+
+Vì bộ lớp có sẵn các lớp \emph{no\_helmet}, \emph{no\_vest}, \emph{no\_gloves}, \emph{no\_boots} (Bảng~\ref{tab:lop}), một vi phạm được đọc trực tiếp từ nhãn của hộp, không cần ghép từng trang bị với từng người. Nếu báo ngay mỗi khi mô hình nhận ra một hộp \emph{no\_*}, một lần nhận nhầm trong một khung hình cũng thành cảnh báo. Luật cảnh báo vì vậy thêm hai điều kiện. ``Cùng một vi phạm'' được xác định bằng cặp (mã đối tượng, lớp): các hộp ở những khung hình liên tiếp được nối thành một đối tượng bằng bộ theo dõi dựa trên IoU, nên một công nhân không đội mũ đi qua nhiều khung hình vẫn chỉ là một vi phạm.
+\begin{itemize}
+\item \textbf{Xác nhận:} cùng một vi phạm phải được nhận ra ít nhất $m$ lần trước khi báo; vi phạm không xuất hiện lại sau một khoảng thời gian thì bị quên.
+\item \textbf{Giãn cách:} cùng một vi phạm chỉ được báo lại sau một khoảng thời gian tối thiểu, tránh gửi liên tục khi công nhân đứng yên.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\caption{Tham số của luật cảnh báo.}
+\label{tab:tk_luat}
+\begin{tabular}{lll}
+\toprule
+Tham số & Giá trị & Ý nghĩa\\
+\midrule
+Ngưỡng tin cậy & 0,25 & hộp có độ tin cậy thấp hơn bị bỏ\\
+Trang bị bắt buộc & helmet, vest & cấu hình được theo khu vực\\
+Số lần xác nhận $m$ & 3 & số lần thấy vi phạm trước khi báo\\
+Thời gian quên & 10 s & vi phạm không thấy lại sau thời gian này bị xoá\\
+Thời gian giãn cách & 5 s & mỗi vi phạm báo tối đa một lần trong khoảng này\\
+Giới hạn tốc độ xử lý & 10 FPS & giảm tải khi không cần xử lý mọi khung hình\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Nếu mỗi khung hình có xác suất nhận nhầm $q$ độc lập với nhau, yêu cầu $m$ lần xác nhận giảm xác suất báo nhầm xuống khoảng
+\begin{equation}
+P_{\text{báo nhầm}} \approx q^{m},
+\end{equation}
+ví dụ $q=0{,}1$, $m=3$ cho $0{,}001$. Thực tế các khung hình liên tiếp tương quan với nhau, nên mức giảm nhỏ hơn con số lý tưởng này; $m$ được giữ nhỏ để cảnh báo vẫn kịp thời (ở 10 FPS, 3 lần xác nhận ứng với khoảng 0,3 s).

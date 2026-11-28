@@ -81,6 +81,10 @@ def parse_opt():
     parser.add_argument("--device", default=None)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--exist-ok", action="store_true", help="reuse project/name instead of adding a suffix")
+    parser.add_argument("--save-period", type=int, default=-1, help="also keep epochN.pt every N epochs")
+    parser.add_argument("--cache", default=None, help="ram | disk | None")
+    parser.add_argument("--lr0", type=float, default=None, help="initial SGD lr (None = cfg default 0.01)")
+    parser.add_argument("--lrf", type=float, default=None, help="final lr fraction (None = cfg default)")
     return parser.parse_args()
 
 
@@ -106,6 +110,10 @@ def main(opt):
         device=opt.device,
         seed=opt.seed,
         exist_ok=opt.exist_ok,
+        save_period=opt.save_period,
+        **({"cache": opt.cache} if opt.cache else {}),
+        **({"lr0": opt.lr0} if opt.lr0 is not None else {}),
+        **({"lrf": opt.lrf} if opt.lrf is not None else {}),
     )
 
 
