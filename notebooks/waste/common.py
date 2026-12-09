@@ -53,6 +53,8 @@ WORK_DIR  = os.environ.get("WASTE_WORK", "/kaggle/working")  # outputs of the ru
 # --- General ---
 IMGSZ       = 640
 WORKERS     = 8
+N_GPU       = max(torch.cuda.device_count(), 1)
+DEVICE      = ",".join(map(str, range(N_GPU)))  # "0,1" on T4 x2: Ultralytics trains with DDP over both GPUs
 SEED        = 0
 PRUNE_RATIO = 0.30
 P    = int(PRUNE_RATIO * 100)
