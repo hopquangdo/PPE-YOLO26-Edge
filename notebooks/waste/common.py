@@ -128,7 +128,16 @@ def prepare_data(data_root: str, work_dir: str) -> tuple[str, dict]:
         local = "/tmp/waste"
         if not os.path.exists(f"{local}/.copied"):
             t = time.time()
-            shutil.copytree(data_root, local, dirs_exist_ok=True)
+            # The mount is slow per file, not per byte: copy many files at once (serial copytree took ~28 min)
+            from concurrent.futures import ThreadPoolExecutor
+
+            pairs = []
+            for root, _, files in os.walk(data_root, followlinks=True):
+                dst = os.path.join(local, os.path.relpath(root, data_root))
+                os.makedirs(dst, exist_ok=True)
+                pairs += [(os.path.join(root, f), os.path.join(dst, f)) for f in files]
+            with ThreadPoolExecutor(64) as ex:
+                list(ex.map(lambda p: shutil.copyfile(*p), pairs))
             open(f"{local}/.copied", "w").close()
             print(f"dataset copied to {local} in {time.time() - t:.0f} s")
         data_root = local
