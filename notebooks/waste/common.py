@@ -71,6 +71,7 @@ def _nb_input(slug: str) -> str:
 
 SHO_YAML    = f"{_nb_input('waste-01-sho')}/waste/sho/best.yaml"
 BASE_CKPT   = f"{_nb_input('waste-02-base')}/waste/base/weights/best.pt"
+TEACHER_CKPT = f"{_nb_input('waste-02s-teacher')}/waste/teacher_s/weights/best.pt"  # YOLO26s, teacher of 04b
 PRUNED_CKPT = f"{_nb_input('waste-03-sparsity-prune')}/waste/prune/p{P}/yolo26_pruned.pt"
 FT_CKPT     = f"{_nb_input('waste-04a-finetune')}/waste/finetune_p{P}/weights/best.pt"
 KD_CKPT     = f"{_nb_input('waste-04b-distill')}/waste/distill_p{P}/weights/best_clean.pt"
