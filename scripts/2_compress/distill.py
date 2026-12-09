@@ -10,6 +10,14 @@ Script tự nhận ra hai trường hợp. Siêu tham số huấn luyện mặc 
 Ví dụ:
     python scripts/2_compress/distill.py --teacher yolo26s_sho_best.pt --student yolo26n.pt
     python scripts/2_compress/distill.py --teacher yolo26s_sho_best.pt --student <prune>/p50/yolo26_pruned.pt --seed 1
+
+Ví dụ đầu ra (runs/ppe9/3_recover/B/kd/seed_0/train.log, nhánh B, student đã prune 50 %):
+    [distill] student=.../prune/B5/yolo26_pruned.pt (đã prune), teacher=.../sho-s/train/sho/weights/best.pt, dis=0.14, seed=0
+    Distillation (bản B) enabled: ..., dis=0.14, kd_params={'w_feat': 1.0, 'w_reg': 4.0, 'w_o2o': 1.0, 'beta': 1.0, 'agree': True}
+    100 epochs completed in 7.521 hours.
+                 Class     Images  Instances      Box(P          R      mAP50  mAP50-95)
+                       all        960      10155      0.694      0.633      0.658      0.378
+    [distill] xong: .../kd/B_kd/weights/best_clean.pt  (đã bỏ projector; dùng file này để đánh giá / QAT / export)
 """
 
 from __future__ import annotations

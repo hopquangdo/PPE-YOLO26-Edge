@@ -5,6 +5,9 @@
 
 Every step skips what already exists, so a rerun continues where it stopped. Needs root for the edge limits.
 Outputs in runs/deploy/: onnx/, engines/, bench_r{1,2,3}.jsonl, eval/*.json, pipeline.jsonl, progress.txt.
+
+Output format: one progress line per finished step, also appended to runs/deploy/progress.txt:
+    <YYYY-MM-DD HH:MM> export start | export done | build done | bench done | eval done | DEPLOY_DONE
 """
 
 from __future__ import annotations

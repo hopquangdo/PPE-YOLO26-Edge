@@ -4,6 +4,9 @@ Needs CUDA + NVIDIA ``pytorch-quantization`` (same environment as qat.py).
 
 Example:
     python scripts/3_quantize/export_qat_onnx.py --checkpoint runs/exp06/train/qat/weights/best.pt --imgsz 1280
+
+Output format:
+    Saved <checkpoint dir>/<name>.onnx (<size> MB), QuantizeLinear=<count>, DequantizeLinear=<count>
 """
 
 from __future__ import annotations

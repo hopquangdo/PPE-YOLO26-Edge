@@ -7,6 +7,8 @@ Needs the edge code at /srv/edge/src and the videos /data/sample.mp4 (native rat
   2. 8 and 16 cameras at 15 fps, 45 s (how many cameras fit)
   3. 4 cameras saturated (the file as fast as it goes), 30 s
 One JSON line per run: fps per camera and total, gap p50/p95/p99 between frames of a camera, GPU use and memory.
+
+Output format: one JSON line per run (the RESULT of ds_bench.py plus the run settings), printed and appended to --out.
 """
 
 from __future__ import annotations

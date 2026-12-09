@@ -4,6 +4,8 @@ Reads /tmp/anal/stat_<model>.json from anal.py and writes the ground truth and e
 
 One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
 to /tmp, edit them before reuse.
+
+Output format: "IMG <index> <image path>" per rendered image in /tmp/fail, then ALLDONE.
 """
 
 import os, json

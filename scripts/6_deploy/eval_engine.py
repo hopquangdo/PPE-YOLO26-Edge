@@ -4,6 +4,9 @@
 
 The report's accuracy tables come from the checkpoints (4_eval/eval_sets.py, --no-fuse for QAT); this script only confirms
 that building the engine did not lose accuracy. Batch 1 because the engine's profile is 1..8 and the GPU may be shared.
+
+Output format (printed and written to --out):
+    {"engine": <file name>, "split": "test", "mAP50": ..., "mAP50-95": ..., "per_class_mAP50": {<class>: ..., ...}}
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from ultralytics import YOLO  # noqa: E402
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("engine")
-    p.add_argument("--data", default="dataset/ppe-all.yaml")
+    p.add_argument("--data", default="dataset/ppe9/ppe-all.yaml")
     p.add_argument("--split", default="test")
     p.add_argument("--imgsz", type=int, default=960)
     p.add_argument("--device", default="0")

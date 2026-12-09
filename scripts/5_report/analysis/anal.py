@@ -5,6 +5,12 @@ Writes buckets.json, stat_<model>.json and f1_<model>.npz to /tmp/anal; fail.py 
 
 One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
 to /tmp, edit them before reuse.
+
+Output format (stdout; files in /tmp/anal):
+    images <count>
+    area terciles <q1> <q2>
+    DONE <model>          (one per model, after stat_<model>.json and f1_<model>.npz are written)
+    ALLDONE
 """
 
 import os, json, glob

@@ -13,5 +13,5 @@ echo "START $(date -Is)"
   --eval all=dataset/ppe9/ppe-all.yaml baseline=dataset/ppe9/eval-baseline.yaml client1=dataset/ppe9/eval-client1.yaml \
   client2=dataset/ppe9/eval-client2.yaml client3=dataset/ppe9/eval-client3.yaml client4=dataset/ppe9/eval-client4.yaml \
   --imgsz 960 --batch 8 --device 0 --out $E
-.venv/bin/jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/05_compress.ipynb
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/ppe/05_compress.ipynb
 echo "PIPELINE_FINISHED $(date -Is)"

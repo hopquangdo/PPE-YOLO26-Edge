@@ -1,8 +1,11 @@
 """Channels and parameters left per layer of YOLO26n after 50 % pruning, branch A vs branch B.
 
-Prints one row per layer and saves the figure DATN/Báo cáo/Hinh_ve/c6_cau_truc_sau_cat.pdf.
+Prints one row per layer and saves the figure docs_thesis/DATN/Báo cáo/Hinh_ve/c6_cau_truc_sau_cat.pdf.
 
     PYTHONPATH=. python scripts/5_report/analysis/c6_struct.py
+
+Output format: one row per layer, "<layer> <block> <channels of the baseline> kênh A <kept channels %>/<kept params %>
+B <...>", then SAVED once the figure is written.
 """
 import re, collections, warnings
 import torch
@@ -50,5 +53,5 @@ ax.bar([i + w / 2 for i in x], [d["B"][L][1] / d["base"][L][1] * 100 for L in la
 ax.axhline(50, color="#888888", lw=0.8, ls="--")
 ax.set_xticks(list(x)); ax.set_xticklabels([f"{L}\n{NAMES.get(L, '')}" for L in layers], fontsize=7)
 ax.set_ylabel("Tham số còn lại (%)"); ax.set_ylim(0, 110); ax.legend(frameon=False, ncol=2, loc="upper right")
-fig.tight_layout(); fig.savefig("DATN/Báo cáo/Hinh_ve/c6_cau_truc_sau_cat.pdf")
+fig.tight_layout(); fig.savefig("docs_thesis/DATN/Báo cáo/Hinh_ve/c6_cau_truc_sau_cat.pdf")
 print("SAVED")

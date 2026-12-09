@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PY = sys.executable
 EXP = ROOT / "runs" / "exp16-ppe9-sho"
 FIGURES = ROOT / "reports" / "ppe_paper" / "figures"

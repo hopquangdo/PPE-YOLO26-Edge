@@ -14,6 +14,14 @@ References:
         Inference", CVPR 2018. arXiv:1712.05877
     [2] H. Wu, P. Judd, X. Zhang, M. Isaev, P. Micikevicius, "Integer Quantization for Deep Learning Inference:
         Principles and Empirical Evaluation", arXiv:2004.09602, 2020.
+
+Example output (runs/ppe9/4_int8/B/qat.log, branch B, 20 epochs; validation of the last epoch):
+                 Class     Images  Instances      Box(P          R      mAP50  mAP50-95)
+                       all        960      10155      0.679      0.612      0.633       0.36
+    20 epochs completed in 2.614 hours.
+    -> <project>/<name>/weights/best.pt (8.2 MB), the input of tie_qat_scales.py
+The final "Validating best.pt" line of this log prints 0 for every metric because the trainer fuses the model; score a
+QAT checkpoint with 4_eval/eval_sets.py --no-fuse.
 """
 
 from __future__ import annotations

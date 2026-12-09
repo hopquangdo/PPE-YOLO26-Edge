@@ -15,6 +15,18 @@ Pipeline position: train_sparsity.py -> prune (this script) -> check_prune.py ->
 References:
     [1] Z. Liu et al., "Learning Efficient Convolutional Networks through Network Slimming", ICCV 2017.
         arXiv:1708.06519
+
+Example output (runs/ppe9/2_prune/A/p50.log, branch A, --prune-ratio 0.5 --round-to 32; table shortened):
+    Prune ratio 0.500, gamma threshold 0.0001, floor max(8, 10%) channels per layer
+    |   layer                    |   origin   |   remaining   |
+    |   model.6.cv1.bn           |   128      |   96          |
+    |   model.7.bn               |   256      |   96          |
+    |   model.8.cv1.bn           |   256      |   96          |
+    Model summary: 260 layers, 1,696,046 parameters, 1,696,046 gradients, 5.0 GFLOPs
+    Folded pruned-channel constants into 22 BatchNorm layers
+    Transferred: 126 Conv2d, 114 BatchNorm2d
+    Saved <save-dir>/yolo26_pruned.pt
+    Params: 2.507M -> 1.696M (32.4% reduction)
 """
 
 from __future__ import annotations

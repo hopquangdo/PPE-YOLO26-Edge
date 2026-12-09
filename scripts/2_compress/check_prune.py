@@ -10,6 +10,12 @@ Params / GFLOPs are measured after fuse() on both, i.e. as deployed (BN folded, 
 Usage:
     python scripts/2_compress/check_prune.py --source runs/.../sparsity/weights/last.pt --pruned runs/.../prune/yolo26_pruned.pt \
         --images dataset/baseline_dhh/valid/images --out runs/.../prune/check.json
+
+Output format (printed and written to --out as JSON):
+    {"channels_kept": <share of BN channels kept>, "params_M": [source, pruned], "GFLOPs": [source, pruned],
+     "params_reduction": ..., "gflops_reduction": ...,
+     "score_gap_ratio_cost": <source vs gamma=0>, "score_gap_transfer_error": <gamma=0 vs pruned, ~0>,
+     "score_gap_total": <source vs pruned>, "confident_anchors": <anchors with source score > 0.25>}
 """
 
 import argparse
@@ -50,7 +56,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", required=True)
     ap.add_argument("--pruned", required=True)
-    ap.add_argument("--images", default="dataset/baseline_dhh/valid/images")
+    ap.add_argument("--images", default="dataset/ppe9/BASELINE/v1/valid/images")
     ap.add_argument("--n", type=int, default=8)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--out")

@@ -12,6 +12,8 @@ From Python:
         run(["python3", "scripts/6_deploy/bench_engine.py", "runs/deploy/engines/B_qat.engine"])
 
 The repo is mounted at /work inside the container.
+
+Output: the output of the wrapped command, then "limits released" once the clock, MPS and container limits are undone.
 """
 
 from __future__ import annotations

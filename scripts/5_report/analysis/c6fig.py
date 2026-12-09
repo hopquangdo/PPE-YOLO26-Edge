@@ -4,6 +4,8 @@ Writes /tmp/c6fig/<model>.npz for the Chapter 6 figures; c6fig_qat.py does the s
 
 One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
 to /tmp, edit them before reuse.
+
+Output format: "DONE <model> <test mAP50>" per model after /tmp/c6fig/<model>.npz is written, then ALLDONE.
 """
 
 import sys, os

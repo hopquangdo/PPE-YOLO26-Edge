@@ -9,6 +9,11 @@ Each candidate hyperparameter set is scored by a short proxy training; the best 
 References:
     [1] G. Dhiman, V. Kumar, "Spotted Hyena Optimizer: A Novel Bio-inspired Based Metaheuristic Technique for
         Engineering Applications", Advances in Engineering Software 114, 2017.
+
+Output format (prints, then writes --output and runs one full training):
+    Best fitness (1 - mAP50-95): <fitness of the best candidate>
+    Convergence: <best fitness after each iteration, comma separated>
+    --output     YAML of the best hyperparameters (lr0, lrf, momentum, weight_decay, warmup_*), taken by model.train(cfg=...)
 """
 
 from __future__ import annotations

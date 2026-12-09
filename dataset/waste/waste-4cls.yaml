@@ -1,0 +1,29 @@
+# Bộ rác 4 lớp: 3 lớp tái chế + kim loại (chỉ có trong ảnh thực địa). Dùng cho mô hình của máy phân loại.
+# Đường dẫn tương đối với thư mục chứa file này.
+
+train:
+  - internet/train/images
+  - field/paper/train/images
+  - field/plastic/train/images
+  - field/glass/train/images
+  - field/metal/train/images
+
+val:
+  - internet/val/images
+  - field/paper/valid/images
+  - field/plastic/val/images
+  - field/glass/valid/images
+  - field/metal/val/images
+
+test:
+  - internet/test/images
+  - field/paper/test/images
+  - field/plastic/test/images
+  - field/glass/test/images
+  - field/metal/test/images
+
+names:
+  0: paper
+  1: plastic
+  2: glass
+  3: metal

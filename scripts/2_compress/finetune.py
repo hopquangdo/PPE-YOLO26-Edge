@@ -4,6 +4,13 @@ Alternative to distill.py after prune.py; the checkpoint's ``maskbndict`` rebuil
 
     python scripts/2_compress/finetune.py --weights runs/.../prune/p50/yolo26_pruned.pt \
         --data dataset/ppe9/ppe-all.yaml --epochs 100 --batch 8 --imgsz 960 --project runs/... --name n-finetune-p50
+
+Example output (runs/ppe9/3_recover/A/ft/seed_0/train.log, branch A pruned at 50 %, same settings run through
+run/run_distill.py --dis 0):
+    100 epochs completed in 8.006 hours.
+                 Class     Images  Instances      Box(P          R      mAP50  mAP50-95)
+                       all        960      10155      0.704      0.622      0.655      0.373
+    -> <project>/<name>/weights/best.pt
 """
 
 from __future__ import annotations

@@ -2,6 +2,13 @@
 
     python scripts/4_eval/eval_sets.py --name dense-n --model runs/.../best.pt \
         --eval all=dataset/ppe9/ppe-all.yaml baseline=dataset/ppe9/eval-baseline.yaml --out runs/exp16
+
+Example output (runs/ppe9/0_base/n-sho/summary.csv has the same columns; metrics rounded to 4 decimals):
+    summary/<name>.csv    model,dataset,split,mAP50,mAP50-95,precision,recall,params_M,GFLOPs,size_MB
+                          n-sho,all,val,0.6792,0.3953,0.7161,0.6513,2.50731,13.0197,5.1644
+                          n-sho,all,test,0.6389,0.3754,0.7026,0.5983,2.50731,13.0197,5.1644
+    per_class/<name>.csv  model,dataset,split,class_id,AP50,AP50-95 (one row per class and split)
+    DONE <name>
 """
 
 from __future__ import annotations

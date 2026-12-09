@@ -5,7 +5,14 @@
 SOURCE_FPS 0 (default) lets the file play as fast as the pipeline allows (saturation); a positive value paces every camera
 at that rate (like a live camera). Prints one JSON line: frames and fps per camera, latency of a detection to the
 handler (time since the frame left the muxer is not measurable here, so the latency is the gap between a camera's
-consecutive frames, p95), and the GPU / CPU use sampled during the run."""
+consecutive frames, p95), and the GPU / CPU use sampled during the run.
+
+Output format:
+    RESULT {"engine": ..., "native_fps": ..., "drop_interval": ..., "cameras": N, "source_fps": ..., "seconds": ...,
+            "fps_per_camera": {...}, "fps_total": ..., "detections": ..., "gap_p50_ms": ..., "gap_p95_ms": ...,
+            "gap_p99_ms": ..., "gpu_util_mean": ..., "gpu_util_max": ..., "gpu_mem_mib_max": ...,
+            "python_cpu_pct_of_core": ...}
+"""
 import collections
 import json
 import os

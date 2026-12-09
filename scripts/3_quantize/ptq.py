@@ -4,6 +4,11 @@
 
 The checkpoint written to <project>/<name>/weights/best.pt has the same layout as a QAT checkpoint, so scripts/3_quantize/tie_qat_scales.py and
 scripts/4_eval/eval_sets.py (with --no-fuse) take it as they take a QAT one. Needs CUDA and NVIDIA ``pytorch-quantization`` (same environment as qat.py).
+
+Example output (runs/ppe9/4_int8/B/ptq.log, branch B; one calibration line per quantizer, shortened):
+    ... tensor_quantizer.py:261] Load calibrated amax, shape=torch.Size([]).
+    ... tensor_quantizer.py:261] Load calibrated amax, shape=torch.Size([64, 1, 1, 1]).
+    PTQ checkpoint saved to <project>/<name>/weights/best.pt
 """
 
 from __future__ import annotations

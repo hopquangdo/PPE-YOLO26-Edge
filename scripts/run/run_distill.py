@@ -9,6 +9,10 @@ cùng cấu hình (so sánh công bằng giữa chưng cất và tinh chỉnh).
     student = <prune>/p50/yolo26_pruned.pt    -> phục hồi model đã prune (tự nhận ra nhờ maskbndict)
 
 Kết quả: PROJECT/kd-<tên student>-s<seed>/weights/best_clean.pt (đã bỏ projector, dùng cho đánh giá, QAT, export).
+
+Đầu ra: hai dòng cho mỗi seed, log chi tiết ở PROJECT/logs/<tên>.log:
+    [<ngày giờ>] bắt đầu kd-<tên student>-s<seed> (log: PROJECT/logs/kd-<tên student>-s<seed>.log)
+    [<ngày giờ>] xong kd-<tên student>-s<seed> exit=<mã thoát> -> PROJECT/kd-<tên student>-s<seed>/weights/best_clean.pt
 """
 
 from __future__ import annotations

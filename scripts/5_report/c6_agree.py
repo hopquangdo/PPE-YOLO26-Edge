@@ -5,6 +5,9 @@ the matched pairs. Writes /tmp/agree.json.
 
 One-off analysis for Chapter 6 of the thesis; model paths point to the exp16 runs on the GPU server and outputs go
 to /tmp, edit them before reuse.
+
+Output format: "DONE <model>" per compressed model, then "ALLDONE <number of images>" once /tmp/agree.json
+is written.
 """
 
 import os, glob, json

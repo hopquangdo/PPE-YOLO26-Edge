@@ -13,5 +13,5 @@ for n in n-sho-sparsity n-sho-pruned-p50 n-sho-finetune-p50 n-sho-qat-p50; do
   mv $E/per_class/$n.csv $E/stale/pc-$n.csv 2>/dev/null || true
 done
 for d in train/n-sho-finetune-p50 train/n-sho-qat-p50 prune/n-sho-p50; do mv $E/$d $E/stale/$(basename $d)-old 2>/dev/null || true; done
-.venv/bin/jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/05_compress.ipynb
+.venv/bin/jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.timeout=-1 notebooks/ppe/05_compress.ipynb
 echo "PIPELINE_FINISHED $(date -Is)"

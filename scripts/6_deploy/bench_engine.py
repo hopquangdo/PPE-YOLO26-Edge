@@ -6,6 +6,10 @@
 Same protocol as the report: no host<->device copies, spin wait, CUDA graph, 500 ms warm-up, at least 8 s and 100 runs
 per point. Prints and appends one JSON line per (engine, batch); FPS = batch * 1000 / median.
 To measure as on a Jetson Orin Nano from a desktop GPU, run it under edge_emu.py.
+
+Output format (one JSON line per engine and batch, printed and appended to --out):
+    {"model": <engine name>, "batch": <b>, "gpu_median_ms": ..., "gpu_p95_ms": ..., "gpu_p99_ms": ..., "qps": ...,
+     "fps": <batch * 1000 / median>, "engine_mb": ...}
 """
 
 from __future__ import annotations

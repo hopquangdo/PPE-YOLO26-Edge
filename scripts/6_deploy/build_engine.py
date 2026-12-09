@@ -11,6 +11,9 @@ Input 960x960, dynamic batch 1..16 (opt 8), so one engine serves every camera co
 Build where the engine will run (inside the DeepStream image, or on the Jetson): an engine is tied to the GPU and the
 TensorRT version that built it. Writes OUT/NAME.engine, NAME_build.log and NAME_layer.json (layer precisions, read by
 5_report/engine_layers.py to count INT8 / FP16 / Reformat layers).
+
+Output format: the trtexec command, then "built <name> exit=<return code> size=<engine bytes>" per engine
+("skip <name> ..." when it already exists, "missing <onnx>, skip <name>" with --all).
 """
 
 from __future__ import annotations

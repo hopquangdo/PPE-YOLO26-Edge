@@ -1,0 +1,222 @@
+"""Helpers shared by the notebooks in notebooks/waste."""
+
+from __future__ import annotations
+
+import glob
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from torch import nn
+
+from ultralytics import YOLO
+from ultralytics.utils.prune_utils import build_ignore_bn_set
+
+REPO = str(Path(__file__).resolve().parents[2])  # repo root; scripts are run from here
+
+# ===================== SHARED CONFIG =====================
+# --- Paths: Kaggle layout; dataset and earlier notebooks are added as inputs ---
+def _find_data_root() -> str:
+    """Folder holding waste-3cls.yaml: $WASTE_DATA, else the first match under /kaggle/input."""
+    if "WASTE_DATA" in os.environ:
+        return os.environ["WASTE_DATA"]
+    hits = sorted(glob.glob("/kaggle/input/**/waste-3cls.yaml", recursive=True), key=len)
+    return os.path.dirname(hits[0]) if hits else "/kaggle/input/waste-edgeai-cib/waste"
+
+
+DATA_ROOT = _find_data_root()  # folder with waste-3cls.yaml
+INPUT     = os.environ.get("WASTE_INPUT", "/kaggle/input")  # outputs of earlier notebooks
+WORK_DIR  = os.environ.get("WASTE_WORK", "/kaggle/working")  # outputs of the running notebook
+
+# --- General ---
+IMGSZ       = 640
+WORKERS     = 8
+SEED        = 0
+PRUNE_RATIO = 0.30
+P    = int(PRUNE_RATIO * 100)
+RUNS = f"{WORK_DIR}/waste"
+
+# --- Checkpoints passed between notebooks ---
+SHO_YAML    = f"{INPUT}/waste-01-sho/waste/sho/best.yaml"
+BASE_CKPT   = f"{INPUT}/waste-02-base/waste/base/weights/best.pt"
+PRUNED_CKPT = f"{INPUT}/waste-03-sparsity-prune/waste/prune/p{P}/yolo26_pruned.pt"
+FT_CKPT     = f"{INPUT}/waste-04a-finetune/waste/finetune_p{P}/weights/best.pt"
+KD_CKPT     = f"{INPUT}/waste-04b-distill/waste/distill_p{P}/weights/best_clean.pt"
+QAT_FT_CKPT = f"{INPUT}/waste-05-qat-export/waste/qat_finetune_p{P}/weights/tied.pt"  # scales tied as in the engine
+QAT_KD_CKPT = f"{INPUT}/waste-05-qat-export/waste/qat_distill_p{P}/weights/tied.pt"
+
+
+# ---------------------------------------------------------------- running steps
+def sh(cmd: str, env: dict | None = None) -> None:
+    """Run a repo script with live output; stop on failure."""
+    print("$", cmd)
+    p = subprocess.run(cmd, shell=True, cwd=REPO, env={**os.environ, **(env or {})})
+    assert p.returncode == 0, f"failed, exit {p.returncode}"
+
+
+def finished(run_dir: str) -> bool:
+    """An Ultralytics run is done when last.pt has epoch == -1."""
+    w = Path(run_dir) / "weights"
+    if (w / "last.pt").exists():
+        return torch.load(w / "last.pt", map_location="cpu", weights_only=False).get("epoch", -1) == -1
+    return (w / "best.pt").exists()
+
+
+def need(path: str) -> str:
+    """Stop early with a clear message if an input checkpoint is missing."""
+    assert os.path.exists(path), f"{path} not found; add the previous notebook's output as input"
+    return path
+
+
+# ---------------------------------------------------------------- data
+def prepare_data(data_root: str, work_dir: str) -> tuple[str, dict]:
+    """Write data.yaml into work_dir pointing at data_root, since the dataset folder may be read-only."""
+    d = yaml.safe_load(open(f"{data_root}/waste-3cls.yaml", encoding="utf-8"))
+    d["path"] = data_root
+    os.makedirs(work_dir, exist_ok=True)
+    out = f"{work_dir}/data.yaml"
+    yaml.safe_dump(d, open(out, "w"), allow_unicode=True, sort_keys=False)
+    return out, d
+
+
+def count_split(data_cfg: dict, split: str) -> tuple[int, int]:
+    """Number of images and boxes of one split."""
+    n_img = n_box = 0
+    for folder in data_cfg[split]:
+        root = f"{data_cfg['path']}/{folder}"
+        n_img += len(glob.glob(f"{root}/*"))
+        n_box += sum(sum(1 for line in open(f) if line.strip())
+                     for f in glob.glob(f"{root.replace('/images', '/labels')}/*.txt"))
+    return n_img, n_box
+
+
+IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+
+
+def label_table(data_cfg: dict):
+    """One row per image and one per box of every split.
+
+    Returns (images, boxes): images has split, source, image, n_boxes, has_label;
+    boxes has split, source, image, cls, x, y, w, h (normalized) and bad (coords outside [0, 1]).
+    source is the top folder (internet) or field/<class>.
+    """
+    import pandas as pd
+
+    imgs, boxes = [], []
+    for split in ("train", "val", "test"):
+        for folder in data_cfg[split]:
+            parts = folder.split("/")
+            source = "/".join(parts[:2]) if parts[0] == "field" else parts[0]
+            root = f"{data_cfg['path']}/{folder}"
+            for f in sorted(glob.glob(f"{root}/*")):
+                if not f.lower().endswith(IMG_EXT):
+                    continue
+                stem = os.path.splitext(os.path.basename(f))[0]
+                lbl = f"{root.replace('/images', '/labels')}/{stem}.txt"
+                rows = []
+                if os.path.exists(lbl):
+                    for line in open(lbl):
+                        v = line.split()
+                        if len(v) >= 5:
+                            rows.append([int(v[0])] + [float(t) for t in v[1:5]])
+                imgs.append(dict(split=split, source=source, image=f, n_boxes=len(rows), has_label=os.path.exists(lbl)))
+                for c, x, y, w, h in rows:
+                    bad = not (0 <= x - w / 2 + 1e-6 and x + w / 2 <= 1 + 1e-6 and 0 <= y - h / 2 + 1e-6 and y + h / 2 <= 1 + 1e-6)
+                    boxes.append(dict(split=split, source=source, image=f, cls=c, x=x, y=y, w=w, h=h, bad=bad))
+    return pd.DataFrame(imgs), pd.DataFrame(boxes)
+
+
+def draw_boxes(image_path: str, boxes, names, ax) -> None:
+    """Show one image with its YOLO boxes on a matplotlib axis."""
+    from PIL import Image
+
+    im = Image.open(image_path).convert("RGB")
+    W, H = im.size
+    ax.imshow(im)
+    for b in boxes.itertuples():
+        x0, y0 = (b.x - b.w / 2) * W, (b.y - b.h / 2) * H
+        ax.add_patch(__import__("matplotlib.patches", fromlist=["Rectangle"]).Rectangle(
+            (x0, y0), b.w * W, b.h * H, fill=False, lw=2, color=f"C{b.cls}"))
+        ax.text(x0, y0, names[b.cls], color="white", fontsize=7, bbox=dict(facecolor=f"C{b.cls}", pad=1, lw=0))
+    ax.axis("off")
+
+
+# ---------------------------------------------------------------- sparsity
+def bn_gammas(ckpt: str) -> np.ndarray:
+    """|γ| of every prunable BatchNorm channel of a checkpoint."""
+    m = torch.load(ckpt, map_location="cpu", weights_only=False)["model"].float()
+    ign = build_ignore_bn_set(m)
+    return torch.cat([b.weight.detach().abs().flatten() for n, b in m.named_modules()
+                      if isinstance(b, nn.BatchNorm2d) and n not in ign]).numpy()
+
+
+def n_params(ckpt: str) -> float:
+    """Parameter count of a checkpoint, in millions."""
+    return sum(p.numel() for p in torch.load(ckpt, map_location="cpu", weights_only=False)["model"].parameters()) / 1e6
+
+
+# ---------------------------------------------------------------- evaluation
+def sho_hyp(path: str) -> dict:
+    """SHO hyperparameters from 01, with the bias warmup off (0.1 with AdamW collapses mAP in epoch 1)."""
+    hyp = yaml.safe_load(open(path))["hyperparameters"]
+    hyp["warmup_bias_lr"] = 0.0
+    return hyp
+
+
+def load_model(path: str, qat: bool = False) -> YOLO:
+    """Load a checkpoint.
+
+    QAT models: the quantized forwards of Split/Concat/Add/Upsample live on the classes, not in the checkpoint, so they
+    are restored first (otherwise only the convs are quantized); fusing is disabled, as it drops the fake quantizers.
+    """
+    if not qat:
+        return YOLO(path)
+    from pytorch_quantization import quant_modules
+    from ultralytics.qat.nvidia_tensorrt.quant_ops_pruned_yolo26 import quant_module_change_pruned_yolo26
+
+    quant_modules.initialize()
+    try:
+        m = YOLO(path)
+    finally:
+        quant_modules.deactivate()  # keep later FP32 loads free of quantizers
+    quant_module_change_pruned_yolo26(m.model)
+    m.model.fuse = lambda *a, **k: m.model
+    return m
+
+
+def curves(r):
+    """Confidence grid and per-class P, R, F1 curves of a validation result."""
+    b = r.box
+    return (np.asarray(b.px), np.asarray(b.p_curve), np.asarray(b.r_curve), np.asarray(b.f1_curve),
+            [r.names[int(c)] for c in b.ap_class_index])
+
+
+def at_conf(px, Pc, Rc, Fc, conf: float) -> tuple[float, float, float]:
+    """Mean P, R, F1 over classes at one confidence threshold."""
+    i = int(np.abs(px - conf).argmin())
+    return float(Pc[:, i].mean()), float(Rc[:, i].mean()), float(Fc[:, i].mean())
+
+
+def bench(model: YOLO, imgsz: int, warmup: int = 20, runs: int = 200) -> tuple[float, float]:
+    """Median and p95 GPU latency in ms, batch 1, PyTorch."""
+    net = model.model.cuda().eval()
+    x = torch.zeros(1, 3, imgsz, imgsz, device="cuda")
+    ts = []
+    with torch.no_grad():
+        for i in range(warmup + runs):
+            torch.cuda.synchronize()
+            t = time.perf_counter()
+            net(x)
+            torch.cuda.synchronize()
+            if i >= warmup:
+                ts.append((time.perf_counter() - t) * 1000)
+    return float(np.median(ts)), float(np.percentile(ts, 95))
+
+
+# ===================== DATA =====================
+os.makedirs(f"{RUNS}/eval", exist_ok=True)
+DATA, DATA_CFG = prepare_data(DATA_ROOT, WORK_DIR) if os.path.exists(DATA_ROOT) else (None, None)

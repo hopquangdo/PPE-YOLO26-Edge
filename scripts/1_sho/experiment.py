@@ -17,6 +17,13 @@ Example:
 References:
     [1] G. Dhiman, V. Kumar, "Spotted Hyena Optimizer: A Novel Bio-inspired Based Metaheuristic Technique for
         Engineering Applications", Advances in Engineering Software 114, 2017.
+
+Example output (runs/ppe9/sho/n_local and runs/ppe9/0_base/n-sho, YOLO26n on PPE 9 classes):
+    best_hyperparameters.yaml   fitness: 0.6900290834670015, proxy_mAP50-95: 0.30997091653299846, evaluations: 85
+    summary.csv                 model,dataset,split,mAP50,mAP50-95,precision,recall,params_M,GFLOPs,size_MB
+                                n-sho,all,val,0.6792,0.3953,0.7161,0.6513,2.50731,13.0197,5.1644
+                                n-sho,all,test,0.6389,0.3754,0.7026,0.5983,2.50731,13.0197,5.1644
+    (metrics rounded to 4 decimals here)
 """
 
 from __future__ import annotations

@@ -5,6 +5,10 @@
 Needs CUDA and NVIDIA ``pytorch-quantization`` (same environment as qat.py). The ONNX has a dynamic batch, so one TensorRT
 engine serves the cameras of a node. Run it before and after tying and compare the engines (``trtexec --exportLayerInfo``):
 the number of Reformat and Pointwise layers should drop.
+
+Example output (runs/ppe9/6_bench/exp_f6_B_kd_qat.log, branch B QAT checkpoint):
+    quantizers whose scale changed: 25
+    Saved .../f6_B_kd_qat.onnx, QuantizeLinear=213, DequantizeLinear=213
 """
 
 from __future__ import annotations

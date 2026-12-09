@@ -120,6 +120,7 @@ def sho(
                     hunted[index, coordinate] = (1 - alpha) * (
                         moved[index, coordinate] - rng.random() * elite[index, coordinate]
                     ) + alpha * moved[index, coordinate]
+        
         hunted = np.clip(hunted, lower, upper)
         hunted_fitness = evaluate(hunted)
 

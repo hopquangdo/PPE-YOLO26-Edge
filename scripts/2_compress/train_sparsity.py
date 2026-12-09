@@ -10,6 +10,11 @@ decaying linearly to 10 % over training (engine/trainer.py). Layers whose channe
 References:
     [1] Z. Liu et al., "Learning Efficient Convolutional Networks through Network Slimming", ICCV 2017.
         arXiv:1708.06519
+
+Example output (runs/ppe9/1_sparsity/A, branch A, 200 epochs, sr 5e-3; last validation in train.log):
+                 Class     Images  Instances      Box(P          R      mAP50  mAP50-95)
+                       all        960      10155      0.693      0.617      0.645      0.364
+    -> <project>/<name>/weights/last.pt, the input of prune.py; results.csv holds one row per epoch
 """
 
 import argparse
@@ -61,7 +66,7 @@ def _bn_gamma_stats(trainer):
 
 def parse_opt():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--weights", type=str, default="weights/yolo26n.pt", help="starting checkpoint")
+    parser.add_argument("--weights", type=str, default="weights/pretrained/yolo26n.pt", help="starting checkpoint")
     parser.add_argument("--data", type=str, default="coco128.yaml")
     parser.add_argument("--epochs", type=int, default=200)
     parser.add_argument("--patience", type=int, default=200)

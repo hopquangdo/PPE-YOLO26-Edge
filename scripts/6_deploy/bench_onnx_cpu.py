@@ -7,6 +7,10 @@ Same input as bench_engine.py (batch 1, 960x960 by default). Only FP32 graphs ar
 Q/DQ graph on CPU, but with its own int8 kernels, so the number says nothing about the TensorRT INT8 engine. Run it
 with no training job on the machine and a fixed --threads, otherwise the dataloader workers compete for the cores. One JSON line per model: `median_ms` is the list of
 per-repeat medians, `mean_ms` and `std_ms` summarise them.
+
+Example output (runs/ppe9/_server563/ds/final/v6/fm/cpu.jsonl, one line per model):
+    {"model": "f21_n_kd_fp", "batch": 1, "imgsz": 960, "threads": 8, "median_ms": [44.508, 44.997, 44.804],
+     "mean_ms": 44.77, "std_ms": 0.246, "ort": "1.32.0", "cpu": "x86_64"}
 """
 
 from __future__ import annotations
