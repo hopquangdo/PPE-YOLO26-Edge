@@ -24,6 +24,16 @@ def _find_data_root() -> str:
     """Folder holding waste-3cls.yaml: $WASTE_DATA, else the first match under /kaggle/input."""
     if "WASTE_DATA" in os.environ:
         return os.environ["WASTE_DATA"]
+    if os.path.exists("/tmp/waste/.copied"):
+        return "/tmp/waste"
+    # Packed dataset (dataset waste-edgeai-cib-tar): one big file reads fast from the input mount, unlike 47k small ones
+    tars = [p for d in range(1, 6) for p in glob.glob("/kaggle/input" + "/*" * d + "/waste_data.tar")]
+    if tars:
+        t = time.time()
+        subprocess.run(["tar", "-xf", tars[0], "-C", "/tmp"], check=True)  # holds the folder waste/
+        open("/tmp/waste/.copied", "w").close()
+        print(f"dataset extracted from {tars[0]} to /tmp/waste in {time.time() - t:.0f} s")
+        return "/tmp/waste"
     hits = []
     for root, dirs, files in os.walk("/kaggle/input", followlinks=True):  # mounts may be symlinks
         if root.count(os.sep) - "/kaggle/input".count(os.sep) >= 5:
