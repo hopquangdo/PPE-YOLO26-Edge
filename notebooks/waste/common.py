@@ -24,8 +24,13 @@ def _find_data_root() -> str:
     """Folder holding waste-3cls.yaml: $WASTE_DATA, else the first match under /kaggle/input."""
     if "WASTE_DATA" in os.environ:
         return os.environ["WASTE_DATA"]
-    hits = sorted(glob.glob("/kaggle/input/**/waste-3cls.yaml", recursive=True), key=len)
-    return os.path.dirname(hits[0]) if hits else "/kaggle/input/waste-edgeai-cib/waste"
+    hits = []
+    for root, dirs, files in os.walk("/kaggle/input", followlinks=True):  # mounts may be symlinks
+        if root.count(os.sep) - "/kaggle/input".count(os.sep) >= 5:
+            dirs[:] = []  # yaml sits near the top; skip image folders
+        if "waste-3cls.yaml" in files:
+            hits.append(root)
+    return min(hits, key=len) if hits else "/kaggle/input/waste-edgeai-cib/waste"
 
 
 DATA_ROOT = _find_data_root()  # folder with waste-3cls.yaml
@@ -219,4 +224,8 @@ def bench(model: YOLO, imgsz: int, warmup: int = 20, runs: int = 200) -> tuple[f
 
 # ===================== DATA =====================
 os.makedirs(f"{RUNS}/eval", exist_ok=True)
-DATA, DATA_CFG = prepare_data(DATA_ROOT, WORK_DIR) if os.path.exists(DATA_ROOT) else (None, None)
+if not os.path.exists(f"{DATA_ROOT}/waste-3cls.yaml"):
+    _seen = subprocess.run("find -L /kaggle/input -maxdepth 4 | head -40", shell=True, capture_output=True, text=True).stdout
+    raise FileNotFoundError(f"waste-3cls.yaml not found (DATA_ROOT={DATA_ROOT}); add the dataset as input "
+                            f"or set WASTE_DATA. /kaggle/input holds:\n{_seen}")
+DATA, DATA_CFG = prepare_data(DATA_ROOT, WORK_DIR)
