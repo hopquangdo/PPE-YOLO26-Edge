@@ -46,13 +46,21 @@ P    = int(PRUNE_RATIO * 100)
 RUNS = f"{WORK_DIR}/waste"
 
 # --- Checkpoints passed between notebooks ---
-SHO_YAML    = f"{INPUT}/waste-01-sho/waste/sho/best.yaml"
-BASE_CKPT   = f"{INPUT}/waste-02-base/waste/base/weights/best.pt"
-PRUNED_CKPT = f"{INPUT}/waste-03-sparsity-prune/waste/prune/p{P}/yolo26_pruned.pt"
-FT_CKPT     = f"{INPUT}/waste-04a-finetune/waste/finetune_p{P}/weights/best.pt"
-KD_CKPT     = f"{INPUT}/waste-04b-distill/waste/distill_p{P}/weights/best_clean.pt"
-QAT_FT_CKPT = f"{INPUT}/waste-05-qat-export/waste/qat_finetune_p{P}/weights/tied.pt"  # scales tied as in the engine
-QAT_KD_CKPT = f"{INPUT}/waste-05-qat-export/waste/qat_distill_p{P}/weights/tied.pt"
+def _nb_input(slug: str) -> str:
+    """Folder of an earlier notebook's output: /kaggle/input/<slug> or the newer /kaggle/input/notebooks/<user>/<slug>."""
+    for d in (f"{INPUT}/{slug}", *sorted(glob.glob(f"{INPUT}/notebooks/*/{slug}")), *sorted(glob.glob(f"{INPUT}/*/*/{slug}"))):
+        if os.path.isdir(d):
+            return d
+    return f"{INPUT}/{slug}"  # missing: need() reports it when the notebook asks for it
+
+
+SHO_YAML    = f"{_nb_input('waste-01-sho')}/waste/sho/best.yaml"
+BASE_CKPT   = f"{_nb_input('waste-02-base')}/waste/base/weights/best.pt"
+PRUNED_CKPT = f"{_nb_input('waste-03-sparsity-prune')}/waste/prune/p{P}/yolo26_pruned.pt"
+FT_CKPT     = f"{_nb_input('waste-04a-finetune')}/waste/finetune_p{P}/weights/best.pt"
+KD_CKPT     = f"{_nb_input('waste-04b-distill')}/waste/distill_p{P}/weights/best_clean.pt"
+QAT_FT_CKPT = f"{_nb_input('waste-05-qat-export')}/waste/qat_finetune_p{P}/weights/tied.pt"  # scales tied as in the engine
+QAT_KD_CKPT = f"{_nb_input('waste-05-qat-export')}/waste/qat_distill_p{P}/weights/tied.pt"
 
 
 # ---------------------------------------------------------------- running steps
