@@ -74,6 +74,7 @@ BASE_CKPT   = f"{_nb_input('waste-02-base')}/waste/base/weights/best.pt"
 PRUNED_CKPT = f"{_nb_input('waste-03-sparsity-prune')}/waste/prune/p{P}/yolo26_pruned.pt"
 FT_CKPT     = f"{_nb_input('waste-04a-finetune')}/waste/finetune_p{P}/weights/best.pt"
 KD_CKPT     = f"{_nb_input('waste-04b-distill')}/waste/distill_p{P}/weights/best_clean.pt"
+QAT_BASE_CKPT = f"{_nb_input('waste-05-qat-export')}/waste/qat_base/weights/tied.pt"  # unpruned model, QAT only
 QAT_FT_CKPT = f"{_nb_input('waste-05-qat-export')}/waste/qat_finetune_p{P}/weights/tied.pt"  # scales tied as in the engine
 QAT_KD_CKPT = f"{_nb_input('waste-05-qat-export')}/waste/qat_distill_p{P}/weights/tied.pt"
 
@@ -84,6 +85,18 @@ def sh(cmd: str, env: dict | None = None) -> None:
     print("$", cmd)
     p = subprocess.run(cmd, shell=True, cwd=REPO, env={**os.environ, **(env or {})})
     assert p.returncode == 0, f"failed, exit {p.returncode}"
+
+
+def wait_all(procs, every: int = 60) -> None:
+    """Wait for (name, log_path, Popen) jobs started in parallel; print each log's last line every minute."""
+    while any(p.poll() is None for *_, p in procs):
+        time.sleep(every)
+        for name, log, p in procs:
+            if p.poll() is None:
+                tail = open(log, errors="ignore").read()[-400:].replace("\r", "\n").strip().split("\n")
+                print(f"  [{name}] {tail[-1][:150] if tail else ''}", flush=True)
+    for name, log, p in procs:
+        assert p.wait() == 0, f"{name} failed, exit {p.returncode}; see {log}"
 
 
 def finished(run_dir: str) -> bool:
