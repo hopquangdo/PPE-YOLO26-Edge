@@ -27,7 +27,7 @@ def _find_data_root() -> str:
     if os.path.exists("/tmp/waste/.copied"):
         return "/tmp/waste"
     # Packed dataset (dataset waste-edgeai-cib-tar): one big file reads fast from the input mount, unlike 47k small ones
-    tars = [p for d in range(1, 6) for p in glob.glob("/kaggle/input" + "/*" * d + "/waste_data.tar")]
+    tars = [p for d in range(1, 6) for p in glob.glob("/kaggle/input" + "/*" * d + "/waste_data.bin")]
     if tars:
         t = time.time()
         subprocess.run(["tar", "-xf", tars[0], "-C", "/tmp"], check=True)  # holds the folder waste/
