@@ -30,7 +30,20 @@ def _find_data_root() -> str:
             dirs[:] = []  # yaml sits near the top; skip image folders
         if "waste-3cls.yaml" in files:
             hits.append(root)
-    return min(hits, key=len) if hits else "/kaggle/input/waste-edgeai-cib/waste"
+    if hits:
+        return min(hits, key=len)
+    try:  # dataset not added as input: download it (the notebook owner can read the private dataset)
+        import kagglehub
+
+        root = kagglehub.dataset_download(DATASET)
+        print(f"dataset {DATASET} not attached, downloaded to {root}")
+        return f"{root}/waste"
+    except Exception as e:  # no kagglehub / no access: the check below reports it
+        print(f"kagglehub download of {DATASET} failed: {e}")
+        return "/kaggle/input/waste-edgeai-cib/waste"
+
+
+DATASET = "hopquangdo/waste-edgeai-cib"  # Kaggle dataset, used when it is not attached as input
 
 
 DATA_ROOT = _find_data_root()  # folder with waste-3cls.yaml
