@@ -102,7 +102,22 @@ def need(path: str) -> str:
 
 # ---------------------------------------------------------------- data
 def prepare_data(data_root: str, work_dir: str) -> tuple[str, dict]:
-    """Write data.yaml into work_dir pointing at data_root, since the dataset folder may be read-only."""
+    """Write data.yaml into work_dir pointing at data_root, since the dataset folder may be read-only.
+
+    A dataset under /kaggle/input is first copied to local disk (/tmp, not saved as output): the input mount is slow to
+    read file by file and read-only, so Ultralytics could not write its labels.cache and would rescan every image at
+    every training run (each SHO candidate, each DDP rank).
+    """
+    if data_root.startswith("/kaggle/input"):
+        import shutil
+
+        local = "/tmp/waste"
+        if not os.path.exists(f"{local}/.copied"):
+            t = time.time()
+            shutil.copytree(data_root, local, dirs_exist_ok=True)
+            open(f"{local}/.copied", "w").close()
+            print(f"dataset copied to {local} in {time.time() - t:.0f} s")
+        data_root = local
     d = yaml.safe_load(open(f"{data_root}/waste-3cls.yaml", encoding="utf-8"))
     d["path"] = data_root
     os.makedirs(work_dir, exist_ok=True)
