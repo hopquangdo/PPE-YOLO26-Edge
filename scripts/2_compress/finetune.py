@@ -37,6 +37,11 @@ def parse_opt():
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--lr0", type=float, default=1e-3)
     parser.add_argument("--momentum", type=float, default=0.9)
+    # the other SHO hyperparameters; None keeps the Ultralytics default
+    parser.add_argument("--lrf", type=float, default=None)
+    parser.add_argument("--weight-decay", type=float, default=None)
+    parser.add_argument("--warmup-epochs", type=float, default=None)
+    parser.add_argument("--warmup-momentum", type=float, default=None)
     parser.add_argument("--patience", type=int, default=50)
     parser.add_argument("--project", type=str, default="runs/detect")
     parser.add_argument("--name", type=str, default="finetune-yolo26-pruned")
@@ -66,6 +71,8 @@ def main(opt):
         device=opt.device,
         seed=opt.seed,
         exist_ok=opt.exist_ok,
+        **{k: v for k, v in dict(lrf=opt.lrf, weight_decay=opt.weight_decay, warmup_epochs=opt.warmup_epochs,
+                                 warmup_momentum=opt.warmup_momentum).items() if v is not None},
     )
 
 
