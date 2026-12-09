@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
 import subprocess
 import time
@@ -66,8 +67,6 @@ WORKERS     = 8
 N_GPU       = max(torch.cuda.device_count(), 1)
 DEVICE      = ",".join(map(str, range(N_GPU)))  # "0,1" on T4 x2: Ultralytics trains with DDP over both GPUs
 SEED        = 0
-PRUNE_RATIO = 0.30
-P    = int(PRUNE_RATIO * 100)
 RUNS = f"{WORK_DIR}/waste"
 
 # --- Checkpoints passed between notebooks ---
@@ -78,6 +77,18 @@ def _nb_input(slug: str) -> str:
             return d
     return f"{INPUT}/{slug}"  # missing: need() reports it when the notebook asks for it
 
+
+# Prune ratio: chosen by the 10-80% sweep in 03 and saved to prune/selected.json; later notebooks read it from 03's output.
+# 0.30 is only a placeholder used inside 03 before the sweep has run.
+def _selected_ratio(default: float = 0.30) -> float:
+    for f in (f"{WORK_DIR}/waste/prune/selected.json", f"{_nb_input('waste-03-sparsity-prune')}/waste/prune/selected.json"):
+        if os.path.exists(f):
+            return float(json.load(open(f))["ratio"])
+    return default
+
+
+PRUNE_RATIO = _selected_ratio()
+P = int(round(PRUNE_RATIO * 100))
 
 SHO_YAML    = f"{_nb_input('waste-01-sho')}/waste/sho/best.yaml"
 BASE_CKPT   = f"{_nb_input('waste-02-base')}/waste/base/weights/best.pt"
