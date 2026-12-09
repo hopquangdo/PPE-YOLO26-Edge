@@ -79,6 +79,8 @@ def parse_opt():
     p.add_argument("--kd-params", default=None, help='chỉ cho ablation, JSON vd \'{"agree": false}\'')
     p.add_argument("--hp-from", default=None, help="lấy siêu tham số huấn luyện từ train_args của checkpoint này "
                                                     "thay cho bộ SHO mặc định")
+    p.add_argument("--warmup-bias-lr", type=float, default=None,
+                   help="ghi đè warmup_bias_lr (0 khi phục hồi mô hình vừa cắt: 0.1 + AdamW làm mAP sụt ở epoch 1)")
     p.add_argument("--device", default=None)
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--project", default="runs/distill")
@@ -124,7 +126,8 @@ def main(opt):
         name=name,
         fraction=opt.fraction,
         exist_ok=opt.exist_ok,
-        **training_hp(opt.hp_from),
+        **{**training_hp(opt.hp_from),
+           **({"warmup_bias_lr": opt.warmup_bias_lr} if opt.warmup_bias_lr is not None else {})},
     )
 
     save_dir = Path(model.trainer.save_dir)
