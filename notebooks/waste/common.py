@@ -63,7 +63,7 @@ WORK_DIR  = os.environ.get("WASTE_WORK", "/kaggle/working")  # outputs of the ru
 
 # --- General ---
 IMGSZ       = 640
-WORKERS     = 8
+WORKERS     = 2  # per GPU; Kaggle has 4 CPUs, 4 workers x 2 ranks froze at an epoch end twice (waste-02-base)
 N_GPU       = max(torch.cuda.device_count(), 1)
 DEVICE      = ",".join(map(str, range(N_GPU)))  # "0,1" on T4 x2: Ultralytics trains with DDP over both GPUs
 SEED        = 0
@@ -119,6 +119,54 @@ def wait_all(procs, every: int = 60) -> None:
                 print(f"  [{name}] {tail[-1][:150] if tail else ''}", flush=True)
     for name, log, p in procs:
         assert p.wait() == 0, f"{name} failed, exit {p.returncode}; see {log}"
+
+
+class Watchdog:
+    """Stop a frozen DDP run: if run_dir/results.csv has not changed for `minutes`, print every Python stack with py-spy,
+    then kill the training processes so train() returns and the output written so far is kept.
+
+    with Watchdog(run_dir):
+        YOLO(...).train(...)
+    """
+
+    def __init__(self, run_dir: str, minutes: float = 25):
+        self.csv, self.limit, self.fired = Path(run_dir) / "results.csv", minutes * 60, False
+
+    def _children(self) -> list[int]:
+        out = subprocess.run(f"pgrep -P {os.getpid()} -f . ; pgrep -f 'torch.distributed.run|_temp_|ddp'", shell=True,
+                             capture_output=True, text=True).stdout.split()
+        return sorted({int(p) for p in out if p.isdigit() and int(p) != os.getpid()})
+
+    def _run(self):
+        import threading
+        t0 = time.time()
+        while not self._stop.wait(60):
+            last = self.csv.stat().st_mtime if self.csv.exists() else t0
+            if time.time() - max(last, t0) < self.limit:
+                continue
+            self.fired = True
+            print(f"\n[watchdog] no new epoch for {self.limit / 60:.0f} min: stacks of the training processes", flush=True)
+            for pid in self._children():
+                subprocess.run(f"py-spy dump --pid {pid}", shell=True)
+            subprocess.run("nvidia-smi; df -h /dev/shm; free -g", shell=True)
+            for pid in self._children():
+                subprocess.run(f"kill -9 {pid}", shell=True)
+            return
+
+    def __enter__(self):
+        import threading
+        subprocess.run("pip install -q py-spy", shell=True)
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._run, daemon=True)
+        self._t.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        if self.fired:
+            print("[watchdog] training was killed after a freeze; resume from weights/last.pt", flush=True)
+            return True  # swallow the error from the killed run so later cells still run
+        return False
 
 
 def finished(run_dir: str) -> bool:
