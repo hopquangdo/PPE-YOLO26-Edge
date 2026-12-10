@@ -1,9 +1,0 @@
-person
-helmet
-no_helmet
-vest
-no_vest
-gloves
-no_gloves
-boots
-no_boots

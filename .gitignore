@@ -225,3 +225,7 @@ _archive/
 # Bộ rác NCKH: ảnh quá lớn, chỉ theo dõi yaml và README
 dataset/waste/internet/
 dataset/waste/field/
+
+# kept out of the repo: datasets and heavy archives
+/dataset/
+/_archive/*.zip
