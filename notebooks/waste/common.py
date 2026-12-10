@@ -179,8 +179,16 @@ def finished(run_dir: str) -> bool:
 
 def need(path: str) -> str:
     """Stop early with a clear message if an input checkpoint is missing."""
-    assert os.path.exists(path), f"{path} not found; add the previous notebook's output as input"
-    return path
+    if os.path.exists(path):
+        return path
+    # Kaggle may mount an output one folder deeper or shallower: look for the same waste/... tail anywhere in INPUT
+    tail = path[path.index("/waste/") + 1:] if "/waste/" in path else os.path.basename(path)
+    hits = sorted(glob.glob(f"{INPUT}/**/{tail}", recursive=True))
+    if hits:
+        print(f"{path} missing, using {hits[0]}")
+        return hits[0]
+    print("files under input:", *sorted(glob.glob(f"{INPUT}/**/*.pt", recursive=True))[:40], sep="\n  ")
+    raise AssertionError(f"{path} not found; add the previous notebook's output as input")
 
 
 # ---------------------------------------------------------------- data
