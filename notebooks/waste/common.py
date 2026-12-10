@@ -65,7 +65,7 @@ WORK_DIR  = os.environ.get("WASTE_WORK", "/kaggle/working")  # outputs of the ru
 IMGSZ       = 640
 WORKERS     = 8
 N_GPU       = max(torch.cuda.device_count(), 1)
-DEVICE      = "0"  # one GPU: DDP over T4 x2 deadlocked at the end of an epoch (waste-02-base, epoch 64)
+DEVICE      = ",".join(map(str, range(N_GPU)))  # "0,1" on T4 x2: Ultralytics trains with DDP over both GPUs
 SEED        = 0
 RUNS = f"{WORK_DIR}/waste"
 
