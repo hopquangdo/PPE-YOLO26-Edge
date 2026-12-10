@@ -183,7 +183,8 @@ def need(path: str) -> str:
         return path
     # Kaggle may mount an output one folder deeper or shallower: look for the same waste/... tail anywhere in INPUT
     tail = path[path.index("/waste/") + 1:] if "/waste/" in path else os.path.basename(path)
-    hits = sorted(glob.glob(f"{INPUT}/**/{tail}", recursive=True))
+    # notebook outputs first: a dataset holding the same tail (e.g. a resume checkpoint) is not the final model
+    hits = sorted(glob.glob(f"{INPUT}/**/{tail}", recursive=True), key=lambda h: ("/notebooks/" not in h, h))
     if hits:
         print(f"{path} missing, using {hits[0]}")
         return hits[0]
