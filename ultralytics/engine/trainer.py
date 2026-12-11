@@ -808,7 +808,13 @@ class BaseTrainer:
             weights, _ = load_checkpoint(self.args.pretrained)
         elif self.args.pretrained is False and not self.resume:
             weights = None
-        self.model = self.get_model(cfg=cfg, weights=weights, verbose=RANK in {-1, 0})  # calls Model(cfg, weights)
+        if getattr(self, "finetune", False):
+            # DDP workers rebuild the trainer from the .pt path, so the BN masks of a pruned model come from the checkpoint
+            mask = getattr(self, "maskbndict", None) or (ckpt or {}).get("maskbndict")
+            self.maskbndict = mask
+            self.model = self.get_model(cfg=cfg, weights=weights, verbose=RANK in {-1, 0}, maskbndict=mask)
+        else:
+            self.model = self.get_model(cfg=cfg, weights=weights, verbose=RANK in {-1, 0})  # calls Model(cfg, weights)
         return ckpt
 
     def optimizer_step(self):
