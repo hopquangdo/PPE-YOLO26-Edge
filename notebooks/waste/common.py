@@ -292,7 +292,8 @@ def draw_boxes(image_path: str, boxes, names, ax) -> None:
 # ---------------------------------------------------------------- sparsity
 def bn_gammas(ckpt: str) -> np.ndarray:
     """|γ| of every prunable BatchNorm channel of a checkpoint."""
-    m = torch.load(ckpt, map_location="cpu", weights_only=False)["model"].float()
+    c = torch.load(ckpt, map_location="cpu", weights_only=False)
+    m = (c.get("ema") or c["model"]).float()  # epochN.pt with SR_EMA=1 keeps the weights under "ema"
     ign = build_ignore_bn_set(m)
     return torch.cat([b.weight.detach().abs().flatten() for n, b in m.named_modules()
                       if isinstance(b, nn.BatchNorm2d) and n not in ign]).numpy()
