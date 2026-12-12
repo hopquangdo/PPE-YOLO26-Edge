@@ -704,7 +704,7 @@ class BaseTrainer:
         import io
 
         # Sparsity training: save live weights (sparse BN gamma), not EMA-smoothed weights.
-        if self.sr > 0.0:
+        if self.sr > 0.0 and os.environ.get("SR_EMA") != "1":
             model_ckpt = deepcopy(unwrap_model(self.model)).half()
             if not all(
                 torch.isfinite(v).all() for v in model_ckpt.state_dict().values() if isinstance(v, torch.Tensor)
@@ -829,7 +829,8 @@ class BaseTrainer:
             self.scaler.step(self.optimizer)
             self.scaler.update()
             self.optimizer.zero_grad()
-        if self.ema and self.sr <= 0.0:
+        # SR_EMA=1: keep EMA during sparsity too, so validation and the saved checkpoint use smoothed weights
+        if self.ema and (self.sr <= 0.0 or os.environ.get("SR_EMA") == "1"):
             self.ema.update(self.model)
 
     def preprocess_batch(self, batch):

@@ -28,6 +28,8 @@ Usage - formats:
 
 from __future__ import annotations
 
+import os
+
 import json
 import time
 from pathlib import Path
@@ -157,7 +159,7 @@ class BaseValidator:
             # Force FP16 val during training
             self.args.half = self.device.type != "cpu" and trainer.amp
             # Sparsity training: validate live model (sparse BN gamma), not EMA-smoothed weights.
-            if getattr(trainer, "sr", 0) > 0:
+            if getattr(trainer, "sr", 0) > 0 and os.environ.get("SR_EMA") != "1":
                 model = unwrap_model(trainer.model)
             else:
                 model = trainer.ema.ema or trainer.model
